@@ -1,0 +1,11 @@
+# MATRIZ DE MIGRACAO E REMOCAO TOTAL DA BASE44
+
+| Servico Anterior | Arquivos Afetados | Dependencia Encontrada | Substituicao Implementada | Teste Realizado | Resultado |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| SDK e Plugin Vite da Base44 | package.json, vite.config.js, wrangler.jsonc, bun.lock | @base44/sdk, @base44/vite-plugin, plugin base44(), lockfile legado | Vite + TanStack Start + Cloudflare Vite plugin nativos (bun.lock removido) | grep em toda a arvore + npm run build + eslint | Removido integralmente e build validado |
+| Cliente SDK Browser da Base44 | src/api/base44Client.js | createClient() / appParams | Cliente REST proprio do Supabase em src/lib/supabase.js (sem service_role) | Verificacao de ausencia do arquivo e testes JS de validacao de credenciais | Substituido e validado |
+| Autenticacao, MFA e Contexto Base44 | src/lib/AuthContext.jsx, src/lib/auth*.js, src/components/auth/* | base44.auth, Login/Register/MFA/Consent acoplados a Base44 | Portal publico direto + fluxo de configuracao Supabase guiado (Desktop & Web) | Auditoria de rotas e navegacao HTTP 200 sem redirect para login Base44 | Removido sem perda das telas |
+| Middlewares e Server Handler Base44 | src/start.js, src/server.js, src/lib/auth-middleware.js | authMiddleware, base44RequestMiddleware, error-capture | createStart(() => ({})) e defaultStreamHandler nativo do TanStack Start | Build SSR + HTTP 200 em /api/public-routes/instalador e /api/public-routes/pacote-zip | Substituido e validado |
+| Document Wrapper & Scripts Virtuais Base44 | src/routes/__root.jsx | Base44Scripts (base44:document), AuthProvider | HTML limpo em pt-BR com HeadContent e Scripts padrao | Build + renderizacao SSR | Substituido e validado |
+| Gateway de IA e Telemetria Base44 | src/lib/ai.server.js, src/lib/error-capture*.js, src/lib/app-params.js | base44.asServiceRole, logs de erro para plataforma Base44 | Logging rotativo local (app/logger.py) + historico/sync_logs em SQLite e Supabase | Auditoria grep sem ocorrencias em src/ | Removido integralmente |
+| Variaveis de Ambiente e Documentacao | .env.example, README.md | BASE44_APP_ID, instrucoes Base44 CLI | VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY + arquitetura independente | Inspecao direta de arquivos e ausencia de chaves Base44 | Atualizado e validado |

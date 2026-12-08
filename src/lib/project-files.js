@@ -1,33 +1,45 @@
 import CODE from "./code";
 
-export const GROUPS = ["Raiz", "Núcleo", "Interface", "Scripts"];
+export const GROUPS = ["Raiz", "Núcleo", "Dados & Supabase", "Interface", "Scripts"];
 
 export const FILE_META = [
-  { path: "main.py", group: "Raiz", lang: "python", note: "Ponto de entrada: cria a janela, aplica o tema e inicia a aplicação." },
+  { path: "main.py", group: "Raiz", lang: "python", note: "Ponto de entrada: GUI principal e execucao agendada headless (--run-routine)." },
 
-  { path: "app/__init__.py", group: "Núcleo", lang: "python", note: "Pacote principal, versão do programa." },
-  { path: "app/paths.py", group: "Núcleo", lang: "python", note: "Localiza o chrome.exe, a pasta User Data e as pastas do app." },
-  { path: "app/config.py", group: "Núcleo", lang: "python", note: "Configurações em JSON: caminho do Chrome, modo de abertura, atraso." },
-  { path: "app/logger.py", group: "Núcleo", lang: "python", note: "Log rotativo em arquivo, usado por todas as telas." },
-  { path: "app/detector.py", group: "Núcleo", lang: "python", note: "Le o Local State, lê o info_cache e varre as pastas de perfil." },
-  { path: "app/sites.py", group: "Núcleo", lang: "python", note: "Cadastro de sites em JSON, com validação de URL." },
-  { path: "app/launcher.py", group: "Núcleo", lang: "python", note: "Abre e fecha perfis com psutil, rastreando só o que ele iniciou." },
-  { path: "app/theme.py", group: "Núcleo", lang: "python", note: "Tema escuro completo em QSS, paleta e fontes." },
+  { path: "app/__init__.py", group: "Núcleo", lang: "python", note: "Pacote principal, versao 2.0.0 e versao do esquema." },
+  { path: "app/paths.py", group: "Núcleo", lang: "python", note: "Localiza chrome.exe, User Data, SQLite, backups, avatares e logs." },
+  { path: "app/config.py", group: "Núcleo", lang: "python", note: "Configuracoes em JSON com bloqueio estrito contra chave service_role." },
+  { path: "app/logger.py", group: "Núcleo", lang: "python", note: "Log rotativo com filtros por nivel e busca textual." },
+  { path: "app/detector.py", group: "Núcleo", lang: "python", note: "Deteccao automatica de perfis, avatares, lockfile e metadados locais." },
+  { path: "app/sites.py", group: "Núcleo", lang: "python", note: "Cadastro ilimitado de sites, categorias, favoritos e conjuntos." },
+  { path: "app/groups.py", group: "Núcleo", lang: "python", note: "Grupos personalizados de perfis com auto-inicializacao." },
+  { path: "app/launcher.py", group: "Núcleo", lang: "python", note: "Abertura multi-abas, reinicio e fechamento seguro restrito aos PIDs gerenciados." },
+  { path: "app/automations.py", group: "Núcleo", lang: "python", note: "Rotinas, sessoes, repeticao e agendamentos no Windows Task Scheduler." },
+  { path: "app/monitor.py", group: "Núcleo", lang: "python", note: "Monitoramento real de RAM, CPU, janelas e alertas de memoria." },
+  { path: "app/backup.py", group: "Núcleo", lang: "python", note: "Backup ZIP, restauracao validada, atualizacao segura e desinstalacao limpa." },
+  { path: "app/theme.py", group: "Núcleo", lang: "python", note: "Tema escuro profissional em QSS (Topbar, 2 sidebars, abas e cartoes)." },
+
+  { path: "app/database.py", group: "Dados & Supabase", lang: "python", note: "Banco SQLite local offline (15 tabelas + fila de sincronizacao)." },
+  { path: "app/supabase_client.py", group: "Dados & Supabase", lang: "python", note: "Cliente REST Supabase proprio (sem service_role) com verificacao e sync." },
+  { path: "app/sql_generator.py", group: "Dados & Supabase", lang: "python", note: "Gerador oficial do script CHROME_PROFILE_MANAGER_DATABASE.sql em 9 secoes." },
 
   { path: "app/ui/__init__.py", group: "Interface", lang: "python", note: "Pacote da interface." },
-  { path: "app/ui/widgets.py", group: "Interface", lang: "python", note: "Cartão de perfil, badge de status, chips de site, cartões de estatística." },
-  { path: "app/ui/workers.py", group: "Interface", lang: "python", note: "Threads de abertura e fechamento para não travar a interface." },
-  { path: "app/ui/home_page.py", group: "Interface", lang: "python", note: "Tela inicial: perfis, busca, sites, abrir e fechar." },
-  { path: "app/ui/sites_page.py", group: "Interface", lang: "python", note: "Tela de sites: adicionar, editar e excluir." },
-  { path: "app/ui/settings_page.py", group: "Interface", lang: "python", note: "Tela de configurações e testes de caminho." },
-  { path: "app/ui/logs_page.py", group: "Interface", lang: "python", note: "Visualizador do log com atualização." },
-  { path: "app/ui/main_window.py", group: "Interface", lang: "python", note: "Janela principal com menu lateral e troca de telas." },
+  { path: "app/ui/widgets.py", group: "Interface", lang: "python", note: "Cartoes de perfil com avatar, favorito, apelido, reiniciar e badges." },
+  { path: "app/ui/workers.py", group: "Interface", lang: "python", note: "Threads com pausar, retomar, cancelar e tarefas assincronas Supabase." },
+  { path: "app/ui/home_page.py", group: "Interface", lang: "python", note: "Tela inicial: perfis, filtros, favoritos, grupos, conjuntos e acoes." },
+  { path: "app/ui/sites_page.py", group: "Interface", lang: "python", note: "Tela de sites, categorias e conjuntos com abertura em 1 clique." },
+  { path: "app/ui/groups_page.py", group: "Interface", lang: "python", note: "Tela de grupos personalizados de perfis e inicializacao automatica." },
+  { path: "app/ui/automations_page.py", group: "Interface", lang: "python", note: "Tela de rotinas, agendamentos Windows e historico de operacoes." },
+  { path: "app/ui/monitor_page.py", group: "Interface", lang: "python", note: "Tela de monitoramento em tempo real de RAM, CPU, janelas e locks." },
+  { path: "app/ui/settings_page.py", group: "Interface", lang: "python", note: "Configuracoes, assistente Supabase (7 passos), gerador SQL e backup." },
+  { path: "app/ui/logs_page.py", group: "Interface", lang: "python", note: "Visualizador de logs do sistema e logs de sincronizacao Supabase." },
+  { path: "app/ui/main_window.py", group: "Interface", lang: "python", note: "Janela principal com Topbar, Sidebar Principal e Segunda Sidebar Contextual." },
 
   { path: "requirements.txt", group: "Scripts", lang: "text", note: "PySide6 e psutil." },
-  { path: "install.bat", group: "Scripts", lang: "bat", note: "Cria o ambiente virtual e instala as dependências." },
+  { path: "install.bat", group: "Scripts", lang: "bat", note: "Cria o ambiente virtual e instala as dependencias." },
   { path: "run.bat", group: "Scripts", lang: "bat", note: "Abre o programa usando o ambiente virtual." },
   { path: "build.bat", group: "Scripts", lang: "bat", note: "Gera dist\\ChromeProfileManager.exe com PyInstaller." },
-  { path: "README.md", group: "Scripts", lang: "markdown", note: "Instalação, estrutura, segurança e testes." },
+  { path: "uninstall.bat", group: "Scripts", lang: "bat", note: "Desinstalacao segura preservando 100% dos perfis do Chrome." },
+  { path: "README.md", group: "Scripts", lang: "markdown", note: "Instalacao, estrutura, seguranca, Supabase e testes." },
 ];
 
 export function getFile(path) {

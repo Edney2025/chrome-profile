@@ -1,5 +1,6 @@
 """Configuracoes do programa, gravadas em JSON na pasta do usuario."""
 
+import base64
 import json
 import os
 
@@ -12,10 +13,50 @@ DEFAULTS = {
     "chrome_path": "",
     "user_data_dir": "",
     "auto_detect": True,
+    "auto_refresh_seconds": 15,
     "open_mode": "sequential",
     "open_delay_ms": 700,
     "max_parallel": 3,
+    "ram_alert_mb": 4096,
+    "cpu_alert_percent": 85,
+    "auto_launch_groups_on_start": False,
+    "last_selected_profiles": [],
+    "last_selected_sites": [],
+    "last_opened_profiles": [],
+    "supabase_url": "",
+    "supabase_anon_key": "",
+    "supabase_auto_sync": False,
+    "last_sync_at": "",
+    "update_manifest_url": "",
+    "auto_update_check": False,
+    "minimize_to_tray": False,
+    "profile_view_mode": "grid",
+    "profile_sort": "favorites",
 }
+
+
+class ConfigSecurityError(Exception):
+    """Erro quando uma credencial administrativa indevida e informada."""
+
+
+def is_forbidden_service_role_key(key):
+    """Impede o uso de chave service_role ou sb_secret_ no aplicativo desktop."""
+    token = (key or "").strip()
+    if not token:
+        return False
+    if token.startswith("sb_secret_"):
+        return True
+    parts = token.split(".")
+    if len(parts) == 3:
+        try:
+            padded = parts[1] + "=" * (-len(parts[1]) % 4)
+            payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+            if isinstance(payload, dict) and payload.get("role") == "service_role":
+                return True
+        except Exception:
+            pass
+    return "service_role" in token.lower()
+
 
 class Config:
     """Configuracoes do aplicativo, persistidas em config.json."""
@@ -25,6 +66,9 @@ class Config:
         if isinstance(data, dict):
             for key, value in data.items():
                 if key in self.data:
+                    if key == "supabase_anon_key" and is_forbidden_service_role_key(str(value)):
+                        log.warning("Chave service_role ignorada por seguranca.")
+                        continue
                     self.data[key] = value
 
     @classmethod
@@ -51,7 +95,18 @@ class Config:
         return self.data.get(key, DEFAULTS.get(key, default))
 
     def set(self, key, value):
+        if key == "supabase_anon_key" and is_forbidden_service_role_key(str(value or "")):
+            raise ConfigSecurityError(
+                "Por seguranca, nunca use a chave service_role no aplicativo desktop. "
+                "Informe apenas a chave publica (anon / publishable)."
+            )
         self.data[key] = value
+
+    def has_supabase_credentials(self):
+        return bool(
+            (self.get("supabase_url") or "").strip()
+            and (self.get("supabase_anon_key") or "").strip()
+        )
 
     def save(self):
         path = config_path()

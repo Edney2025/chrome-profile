@@ -1,15 +1,16 @@
-"""Tema escuro do Chrome Profile Manager."""
+"""Tema escuro profissional do Chrome Profile Manager."""
 
 from PySide6.QtGui import QColor, QFont, QPalette
 
 COLORS = {
-    "bg": "#0B0F14",
-    "surface": "#0E141C",
-    "card": "#111A24",
-    "border": "#1E2B38",
+    "bg": "#080C11",
+    "surface": "#0B1117",
+    "card": "#101822",
+    "border": "#1C2836",
     "text": "#E6EDF5",
     "muted": "#7C8B9C",
     "accent": "#2F6FEB",
+    "cyan": "#22D3EE",
     "success": "#22C55E",
     "danger": "#B3261E",
     "warning": "#F59E0B",
@@ -20,7 +21,7 @@ AVATAR_COLORS = [
     "#8B5CF6",
     "#0EA5E9",
     "#10B981",
-    "F59E0B",
+    "#F59E0B",
     "#EF4444",
     "#EC4899",
     "#14B8A6",
@@ -28,14 +29,24 @@ AVATAR_COLORS = [
 
 QSS = """
 QWidget {
-    background-color: #0B0F14;
+    background-color: #080C11;
     color: #E6EDF5;
     font-size: 13px;
 }
 
+QFrame#Topbar {
+    background-color: #0A0F15;
+    border-bottom: 1px solid #1A2634;
+}
+
 QFrame#Sidebar {
-    background-color: #0E141C;
-    border-right: 1px solid #1B2733;
+    background-color: #0B1017;
+    border-right: 1px solid #1A2634;
+}
+
+QFrame#SecondarySidebar {
+    background-color: #0D141D;
+    border-right: 1px solid #1A2634;
 }
 
 QLabel#BrandTitle {
@@ -50,7 +61,7 @@ QLabel#BrandSubtitle {
     letter-spacing: 2px;
 }
 QLabel#PageTitle {
-    font-size: 23px;
+    font-size: 22px;
     font-weight: 700;
     color: #F4F8FF;
 }
@@ -69,23 +80,23 @@ QLabel#Muted {
 }
 
 QPushButton {
-    background-color: #17222E;
+    background-color: #15202C;
     color: #DCE7F2;
     border: 1px solid #22303F;
     border-radius: 8px;
-    padding: 8px 14px;
+    padding: 7px 13px;
 }
 QPushButton:hover {
-    background-color: #1D2A38;
-    border-color: #2C3E50;
+    background-color: #1B2836;
+    border-color: #2E4257;
 }
 QPushButton:pressed {
-    background-color: #131C26;
+    background-color: #121A24;
 }
 QPushButton:disabled {
-    background-color: #101821;
+    background-color: #0E151E;
     color: #566573;
-    border-color: #1B2733;
+    border-color: #18232E;
 }
 
 QPushButton#PrimaryButton {
@@ -93,7 +104,7 @@ QPushButton#PrimaryButton {
     border-color: #2F6FEB;
     color: #FFFFFF;
     font-weight: 600;
-    padding: 11px 20px;
+    padding: 9px 18px;
 }
 QPushButton#PrimaryButton:hover {
     background-color: #3D7CF7;
@@ -136,7 +147,7 @@ QPushButton#NavButton {
     background-color: transparent;
     border: none;
     border-radius: 8px;
-    padding: 10px 14px;
+    padding: 9px 12px;
     text-align: left;
     color: #93A4B6;
     font-size: 13px;
@@ -151,11 +162,30 @@ QPushButton#NavButton:checked {
     font-weight: 600;
 }
 
+QPushButton#SubNavButton {
+    background-color: transparent;
+    border: none;
+    border-radius: 7px;
+    padding: 7px 10px;
+    text-align: left;
+    color: #8799AC;
+    font-size: 12px;
+}
+QPushButton#SubNavButton:hover {
+    background-color: #15212E;
+    color: #E6EDF5;
+}
+QPushButton#SubNavButton:checked {
+    background-color: #172B44;
+    color: #5EA0FF;
+    font-weight: 600;
+}
+
 QPushButton#SiteChip {
     background-color: #101A24;
     border: 1px solid #22303F;
     border-radius: 15px;
-    padding: 7px 14px;
+    padding: 6px 13px;
     color: #9FB0C2;
     font-size: 12px;
 }
@@ -169,15 +199,15 @@ QPushButton#SiteChip:checked {
     color: #FFFFFF;
 }
 
-QLineEdit, QComboBox, QSpinBox {
-    background-color: #0F1822;
+QLineEdit, QComboBox, QSpinBox, QTextEdit {
+    background-color: #0E1620;
     border: 1px solid #22303F;
     border-radius: 8px;
-    padding: 8px 10px;
+    padding: 7px 10px;
     color: #E6EDF5;
     selection-background-color: #2F6FEB;
 }
-QLineEdit:focus, QComboBox:focus, QSpinBox:focus {
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QTextEdit:focus {
     border-color: #2F6FEB;
 }
 QComboBox::drop-down {
@@ -185,21 +215,40 @@ QComboBox::drop-down {
     width: 22px;
 }
 QComboBox QAbstractItemView {
-    background-color: #0F1822;
+    background-color: #0E1620;
     border: 1px solid #22303F;
     selection-background-color: #16283F;
     color: #E6EDF5;
 }
 
-QFrame#Card {
-    background-color: #111A24;
-    border: 1px solid #1E2B38;
-    border-radius: 14px;
+QTabWidget::pane {
+    border: 1px solid #1C2836;
+    border-radius: 12px;
+    background-color: #0B1117;
+    top: -1px;
 }
-QFrame#ProfileCard {
-    background-color: #111A24;
-    border: 1px solid #1E2B38;
-    border-radius: 14px;
+QTabBar::tab {
+    background-color: #0E151E;
+    color: #8B9AAB;
+    border: 1px solid #1C2836;
+    border-bottom: none;
+    border-top-left-radius: 8px;
+    border-top-right-radius: 8px;
+    padding: 8px 16px;
+    margin-right: 4px;
+    font-weight: 500;
+}
+QTabBar::tab:selected {
+    background-color: #142234;
+    color: #FFFFFF;
+    border-color: #2C4257;
+    font-weight: 600;
+}
+
+QFrame#Card, QFrame#ProfileCard {
+    background-color: #101822;
+    border: 1px solid #1C2836;
+    border-radius: 12px;
 }
 QFrame#ProfileCard:hover {
     border-color: #2C4257;
@@ -220,6 +269,11 @@ QLabel#StatusBadge[state="closed"] {
     background-color: #16202B;
     border: 1px solid #22303F;
     color: #7C8B9C;
+}
+QLabel#StatusBadge[state="busy"] {
+    background-color: #33240B;
+    border: 1px solid #8A5A10;
+    color: #FBBF24;
 }
 
 QCheckBox::indicator {
@@ -275,13 +329,28 @@ QProgressBar::chunk {
 }
 
 QPlainTextEdit {
-    background-color: #0C131B;
-    border: 1px solid #1E2B38;
+    background-color: #0A1017;
+    border: 1px solid #1C2836;
     border-radius: 10px;
     color: #B9C9D8;
     font-family: "Consolas", "Courier New", monospace;
     font-size: 12px;
     padding: 8px;
+}
+
+QTableWidget {
+    background-color: #0C131B;
+    border: 1px solid #1C2836;
+    border-radius: 8px;
+    gridline-color: #18232E;
+}
+QHeaderView::section {
+    background-color: #111A24;
+    color: #9FB0C2;
+    padding: 6px 10px;
+    border: none;
+    border-bottom: 1px solid #1C2836;
+    font-weight: 600;
 }
 
 QToolTip {
@@ -298,6 +367,7 @@ QLabel#Toast {
     color: #FFFFFF;
 }
 """
+
 
 def apply_theme(app):
     app.setStyle("Fusion")

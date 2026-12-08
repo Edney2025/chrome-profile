@@ -65,45 +65,42 @@ const TREE = `ChromeProfileManager/
 ├─ install.bat
 ├─ run.bat
 ├─ build.bat
+├─ uninstall.bat
 ├─ README.md
 └─ app/
-   ├─ paths.py
-   ├─ config.py
-   ├─ logger.py
-   ├─ detector.py
-   ├─ sites.py
-   ├─ launcher.py
-   ├─ theme.py
+   ├─ paths.py / config.py / logger.py
+   ├─ database.py / supabase_client.py / sql_generator.py
+   ├─ detector.py / sites.py / groups.py
+   ├─ launcher.py / automations.py / monitor.py
+   ├─ backup.py / theme.py
    └─ ui/
-      ├─ widgets.py
-      ├─ workers.py
-      ├─ home_page.py
-      ├─ sites_page.py
-      ├─ settings_page.py
-      ├─ logs_page.py
-      └─ main_window.py`;
+      ├─ widgets.py / workers.py
+      ├─ home_page.py / sites_page.py / groups_page.py
+      ├─ automations_page.py / monitor_page.py
+      └─ settings_page.py / logs_page.py / main_window.py`;
 
 const SAFETY = [
   "Nenhum arquivo do Chrome é escrito, movido ou apagado.",
   "Senhas, cookies e sessões nunca são copiadas nem exportadas.",
   "Um perfil já aberto não é aberto de novo, evitando janelas duplicadas.",
   "O fechamento usa apenas os PIDs registrados na abertura.",
-  "Configurações e sites ficam em %APPDATA%\\ChromeProfileManager.",
+  "Chave service_role / sb_secret_ é bloqueada no código e na interface.",
+  "Configurações e banco offline ficam em %APPDATA%\\ChromeProfileManager.",
 ];
 
 function OverviewPage() {
   return (
     <div className="fade-up">
       <p className="font-mono text-[10.5px] uppercase tracking-[0.24em] text-[#5C7288]">
-        Entrega de projeto · Windows 11
+        Chrome Profile Manager v2.0.0 · Windows 11
       </p>
       <h1 className="mt-3 font-heading text-[34px] font-semibold leading-[1.1] tracking-tight text-foreground md:text-[44px]">
         Chrome Profile Manager
       </h1>
       <p className="mt-4 max-w-2xl text-[14.5px] leading-relaxed text-muted-foreground">
-        Aplicativo desktop em Python 3 e PySide6. Detecta todos os perfis já existentes no Chrome,
-        abre os sites escolhidos em cada perfil com a sessão original e fecha apenas as janelas que
-        ele mesmo iniciou. Código completo, dependências, scripts de instalação e build.
+        Aplicativo desktop em Python 3, PySide6, SQLite offline e integração opcional com Supabase
+        próprio. Detecta perfis do Chrome, organiza grupos, conjuntos de sites, rotinas e
+        agendamentos, monitora RAM/CPU e fecha apenas os processos iniciados pelo gerenciador.
       </p>
 
       <div className="mt-7 flex flex-wrap items-center gap-3">
@@ -115,21 +112,26 @@ function OverviewPage() {
           <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
         </Link>
         <Link
-          to="/instalacao"
+          to="/banco-dados"
           className="inline-flex items-center gap-2 rounded-xl border border-border px-4 py-2.5 text-[13px] font-medium text-foreground transition-colors hover:border-[#2C4257] hover:bg-secondary"
         >
-          <Terminal className="h-4 w-4" />
-          Como instalar
+          Supabase & Gerador SQL
+        </Link>
+        <Link
+          to="/progresso"
+          className="inline-flex items-center gap-2 rounded-xl border border-border px-4 py-2.5 text-[13px] font-medium text-foreground transition-colors hover:border-[#2C4257] hover:bg-secondary"
+        >
+          Progresso & 50 Melhorias
         </Link>
       </div>
 
       <div className="mt-8 flex items-start gap-3 rounded-xl border border-[#4A3A18] bg-[#1A1408] p-4">
         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#F59E0B]" />
         <p className="text-[12.5px] leading-relaxed text-[#D9C9A6]">
-          O executável .exe não é gerado aqui: ele é compilado na sua máquina Windows com o{" "}
-          <span className="font-mono text-[11.5px] text-[#F2D9A6]">build.bat</span> incluído, em um
-          passo único. Esta entrega traz o código-fonte íntegro, pronto para rodar com{" "}
-          <span className="font-mono text-[11.5px] text-[#F2D9A6]">python main.py</span>.
+          O executável .exe e a interface PySide6 devem ser validados em máquina Windows 11 com{" "}
+          <span className="font-mono text-[11.5px] text-[#F2D9A6]">build.bat</span> ou{" "}
+          <span className="font-mono text-[11.5px] text-[#F2D9A6]">01_INSTALAR_CHROME_MANAGER.bat</span>.
+          O núcleo lógico em Python 3.11 foi verificado neste ambiente.
         </p>
       </div>
 
@@ -137,8 +139,8 @@ function OverviewPage() {
         {[
           { label: "Arquivos", value: String(FILE_COUNT) },
           { label: "Linhas de código", value: TOTAL_LINES ? String(TOTAL_LINES) : "—" },
-          { label: "Dependências", value: "2" },
-          { label: "Plataforma", value: "Win 11" },
+          { label: "Tabelas (SQLite/Supa)", value: "15 / 14" },
+          { label: "Melhorias A-E", value: "50" },
         ].map((item) => (
           <div key={item.label} className="rounded-xl border border-border bg-card px-4 py-3.5">
             <p className="font-heading text-[20px] font-semibold text-foreground">{item.value}</p>

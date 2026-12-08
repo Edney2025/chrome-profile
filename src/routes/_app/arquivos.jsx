@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { Search } from "lucide-react";
+import { Search, Download } from "lucide-react";
 import { FILE_META, GROUPS, getFile } from "@/lib/project-files";
 import CodeBlock from "@/components/CodeBlock";
 import { cn } from "@/lib/utils";
@@ -27,13 +27,25 @@ function FilesPage() {
       <p className="font-mono text-[10.5px] uppercase tracking-[0.24em] text-[#5C7288]">
         Código-fonte
       </p>
-      <h1 className="mt-3 font-heading text-[28px] font-semibold tracking-tight text-foreground md:text-[34px]">
-        Arquivos do projeto
-      </h1>
-      <p className="mt-3 max-w-2xl text-[13.5px] leading-relaxed text-muted-foreground">
-        Baixe ou copie cada arquivo mantendo exatamente o caminho indicado. As pastas precisam ser
-        criadas na mesma estrutura para os imports funcionarem.
-      </p>
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="font-heading text-[28px] font-semibold tracking-tight text-foreground md:text-[34px]">
+            Arquivos do projeto
+          </h1>
+          <p className="mt-2 max-w-2xl text-[13.5px] leading-relaxed text-muted-foreground">
+            Baixe ou copie cada arquivo mantendo exatamente o caminho indicado, ou baixe o pacote ZIP
+            completo com toda a estrutura pronta.
+          </p>
+        </div>
+        <a
+          href="/api/public-routes/pacote-zip"
+          download
+          className="inline-flex items-center gap-2 rounded-xl bg-[#2F6FEB] px-4 py-2.5 text-[12.5px] font-semibold text-white transition-colors hover:bg-[#3D7CF7]"
+        >
+          <Download className="h-4 w-4" />
+          Baixar projeto completo (.zip)
+        </a>
+      </div>
 
       <div className="mt-7 grid gap-5 lg:grid-cols-[268px_1fr]">
         <div className="lg:sticky lg:top-6 lg:self-start">

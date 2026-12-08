@@ -127,6 +127,8 @@ function InstallPage() {
       <div className="mt-4 rounded-xl border border-border bg-[#080C11] p-4 font-mono text-[11.5px] leading-[1.9] text-[#9DB0C2]">
         <p>%APPDATA%\ChromeProfileManager\config.json</p>
         <p>%APPDATA%\ChromeProfileManager\sites.json</p>
+        <p>%APPDATA%\ChromeProfileManager\cpm_local.db</p>
+        <p>%APPDATA%\ChromeProfileManager\backups\</p>
         <p>%APPDATA%\ChromeProfileManager\logs\app.log</p>
       </div>
 

@@ -38,9 +38,9 @@ export default function Sidebar() {
       </nav>
 
       <div className="mt-auto rounded-xl border border-border bg-card p-3.5">
-        <p className="text-[11px] font-semibold text-foreground">Windows 11 · 64 bits</p>
+        <p className="text-[11px] font-semibold text-foreground">v2.0.0 · Windows 11 64 bits</p>
         <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
-          Python 3.10+ · PySide6 · PyInstaller
+          Python 3.10+ · PySide6 · SQLite · Supabase
         </p>
       </div>
     </aside>

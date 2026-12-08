@@ -1,0 +1,19 @@
+KIT DE VALIDACAO REAL — CHROME PROFILE MANAGER v2.0.0 (WINDOWS 11 + SUPABASE)
+
+PASSO 1: INSTALACAO
+  Execute 01_INSTALAR_CHROME_MANAGER.bat (na raiz deste pacote) em um Windows 11 64 bits.
+  (Ou execute build.bat se desejar testar a compilacao manual a partir dos fontes.)
+
+PASSO 2: VALIDACAO AUTOMATICA NO WINDOWS 11
+  De dois cliques em: validacao_windows11\RODAR_VALIDACAO_WINDOWS11.bat
+  Ele valida os 16 blocos (instalacao, PySide6, Chrome real, multiplas abas, grupos,
+  sites, rotinas, schtasks, psutil RAM/CPU, backup/restore e desinstalacao segura)
+  sem alterar seus perfis originais do Google Chrome.
+  Saida gerada em: validacao_windows11\saida_validacao\RELATORIO_VALIDACAO_WINDOWS11.md
+
+PASSO 3: VALIDACAO SEGURA DO SUPABASE AO VIVO
+  1. No painel do seu projeto Supabase -> SQL Editor, execute CHROME_PROFILE_MANAGER_DATABASE.sql.
+  2. De dois cliques em: validacao_windows11\RODAR_VALIDACAO_SUPABASE.bat
+  3. Informe a Project URL e somente a chave publica (anon / publishable).
+     NUNCA informe chave service_role ou sb_secret_ (ela sera recusada automaticamente).
+  Saida gerada em: validacao_windows11\saida_validacao\RELATORIO_VALIDACAO_SUPABASE.md

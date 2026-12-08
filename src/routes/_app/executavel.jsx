@@ -9,6 +9,7 @@ import {
   FolderCheck,
   MonitorCheck,
 } from "lucide-react";
+import { FILE_COUNT } from "@/lib/project-files";
 
 export const Route = createFileRoute("/_app/executavel")({
   component: InstallerPage,
@@ -71,15 +72,28 @@ function InstallerPage() {
             01_INSTALAR_CHROME_MANAGER.bat
           </p>
           <p className="mt-2 text-[12px] leading-relaxed text-muted-foreground">
-            Já vem com os 19 arquivos do programa dentro dele.
+            Já vem com os {FILE_COUNT} arquivos do projeto + SQL oficial + LEIA-ME embutidos.
           </p>
         </div>
-        <Button asChild size="lg" className="h-12 shrink-0 px-6 text-[13.5px] font-semibold">
-          <a href="/api/public-routes/instalador" download>
-            <Download className="mr-2 h-4 w-4" />
-            Baixar instalador
-          </a>
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button asChild size="lg" className="h-12 shrink-0 px-6 text-[13.5px] font-semibold">
+            <a href="/api/public-routes/instalador" download>
+              <Download className="mr-2 h-4 w-4" />
+              Baixar instalador (.bat)
+            </a>
+          </Button>
+          <Button
+            asChild
+            size="lg"
+            variant="secondary"
+            className="h-12 shrink-0 px-5 text-[13px] font-semibold"
+          >
+            <a href="/api/public-routes/pacote-zip" download>
+              <Download className="mr-2 h-4 w-4" />
+              Pacote completo (.zip)
+            </a>
+          </Button>
+        </div>
       </div>
 
       <div className="mt-4 grid gap-3 sm:grid-cols-3">

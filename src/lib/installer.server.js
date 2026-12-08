@@ -1,4 +1,11 @@
 import { CODE } from "@/lib/code";
+import {
+  DOCUMENT_EXPORTS,
+  generateSupabaseValidationReportMarkdown,
+  generateWin11ValidationReportMarkdown,
+} from "@/lib/docs-generator";
+import { generateCompleteSql } from "@/lib/sql-generator";
+import { VALIDATION_KIT_FILES } from "@/lib/validation-kit";
 
 const PAYLOAD_START = "###PAYLOAD###";
 const PAYLOAD_END = "###END###";
@@ -6,26 +13,41 @@ const PAYLOAD_END = "###END###";
 const PROJECT_FILES = [
   "main.py",
   "requirements.txt",
+  "install.bat",
+  "run.bat",
+  "build.bat",
+  "uninstall.bat",
+  "README.md",
   "app/__init__.py",
   "app/paths.py",
   "app/config.py",
   "app/logger.py",
+  "app/database.py",
+  "app/supabase_client.py",
+  "app/sql_generator.py",
   "app/detector.py",
   "app/sites.py",
+  "app/groups.py",
   "app/launcher.py",
+  "app/automations.py",
+  "app/monitor.py",
+  "app/backup.py",
   "app/theme.py",
   "app/ui/__init__.py",
   "app/ui/widgets.py",
   "app/ui/workers.py",
   "app/ui/home_page.py",
   "app/ui/sites_page.py",
+  "app/ui/groups_page.py",
+  "app/ui/automations_page.py",
+  "app/ui/monitor_page.py",
   "app/ui/settings_page.py",
   "app/ui/logs_page.py",
   "app/ui/main_window.py",
 ];
 
 const LEIA_ME = [
-  "CHROME PROFILE MANAGER",
+  "CHROME PROFILE MANAGER v2.0.0",
   "",
   "COMO ABRIR",
   "1. Procure o atalho 'Chrome Profile Manager' na Area de Trabalho.",
@@ -36,23 +58,23 @@ const LEIA_ME = [
   "- Detecta sozinho todos os perfis do Google Chrome que ja existem no computador.",
   "- Abre os sites escolhidos em cada perfil selecionado.",
   "- Fecha apenas as janelas que ele mesmo abriu.",
+  "- Funciona 100% offline com SQLite local e sincroniza com seu Supabase quando conectado.",
   "- Nunca altera, copia ou apaga os dados dos perfis do Chrome.",
   "",
   "ONDE FICAM OS ARQUIVOS",
   "- Programa: %LOCALAPPDATA%\\ChromeProfileManager",
-  "- Configuracoes e sites: %APPDATA%\\ChromeProfileManager",
-  "- Registro de erros: %LOCALAPPDATA%\\ChromeProfileManager\\logs",
+  "- Fontes, kit de validacao e documentacao: %LOCALAPPDATA%\\ChromeProfileManager\\src",
+  "- Configuracoes, sites e banco SQLite: %APPDATA%\\ChromeProfileManager",
+  "- Logs do programa: %APPDATA%\\ChromeProfileManager\\logs",
+  "- Logs do instalador: %LOCALAPPDATA%\\ChromeProfileManager\\logs",
   "",
   "SE PRECISAR INSTALAR NOVAMENTE",
   "Execute o mesmo arquivo 01_INSTALAR_CHROME_MANAGER.bat. Ele refaz a instalacao",
-  "por cima, sem perder os sites que voce cadastrou.",
+  "por cima, sem perder seus sites, grupos, rotinas ou configuracoes.",
   "",
   "COMO DESINSTALAR",
-  "1. Apague o atalho da Area de Trabalho e do Menu Iniciar.",
-  "2. Apague a pasta %LOCALAPPDATA%\\ChromeProfileManager",
-  "3. Apague a pasta %APPDATA%\\ChromeProfileManager (configuracoes e sites).",
-  "",
-  "Os perfis do Google Chrome nao sao alterados em nenhum momento.",
+  "Execute %LOCALAPPDATA%\\ChromeProfileManager\\src\\uninstall.bat ou use o",
+  "painel Configuracoes -> Desinstalacao segura. Os perfis do Chrome nunca sao tocados.",
   "",
 ].join("\r\n");
 
@@ -78,7 +100,7 @@ if not exist "%LOGDIR%" mkdir "%LOGDIR%" >nul 2>&1
 cls
 echo.
 echo   ================================================================
-echo     C H R O M E   P R O F I L E   M A N A G E R
+echo     C H R O M E   P R O F I L E   M A N A G E R   v 2 . 0
 echo     Instalador automatico - Windows 11 64 bits
 echo   ================================================================
 echo.
@@ -156,7 +178,7 @@ echo          [OK] Bibliotecas instaladas.
 
 call :step 7 "Verificando o programa"
 pushd "%SRC%"
-"%VPY%" -c "import PySide6, psutil, app.config, app.detector, app.launcher, app.ui.main_window; print('verificacao ok')" >> "%LOG%" 2>&1
+"%VPY%" -c "import PySide6, psutil, app.config, app.database, app.supabase_client, app.sql_generator, app.detector, app.groups, app.launcher, app.automations, app.monitor, app.backup, app.ui.main_window; print('verificacao ok')" >> "%LOG%" 2>&1
 set "CHECK_RC=%ERRORLEVEL%"
 popd
 if not "%CHECK_RC%"=="0" goto :err_imports
@@ -164,7 +186,7 @@ echo          [OK] Tudo verificado.
 
 call :step 8 "Gerando o executavel, isso pode demorar"
 pushd "%SRC%"
-"%VPY%" -m PyInstaller --noconfirm --clean --onefile --windowed --name ChromeProfileManager --hidden-import psutil --collect-submodules app main.py >> "%LOG%" 2>&1
+"%VPY%" -m PyInstaller --noconfirm --clean --onefile --windowed --name ChromeProfileManager --hidden-import psutil --hidden-import sqlite3 --collect-submodules app main.py >> "%LOG%" 2>&1
 set "BUILD_RC=%ERRORLEVEL%"
 popd
 if not exist "%SRC%\dist\ChromeProfileManager.exe" goto :err_build
@@ -332,7 +354,18 @@ export function buildInstaller() {
   for (const path of PROJECT_FILES) {
     files[path] = CODE[path] ?? "";
   }
+  const win11Report = generateWin11ValidationReportMarkdown();
+  const supaReport = generateSupabaseValidationReportMarkdown();
+  files["CHROME_PROFILE_MANAGER_DATABASE.sql"] = generateCompleteSql();
   files["LEIA-ME.txt"] = LEIA_ME;
+  files["RELATORIO_VALIDACAO_WINDOWS11.md"] = win11Report;
+  files["RELATORIO_VALIDACAO_SUPABASE.md"] = supaReport;
+  for (const doc of DOCUMENT_EXPORTS) {
+    files[`documentacao/${doc.filename}`] = doc.generate();
+  }
+  for (const vk of VALIDATION_KIT_FILES) {
+    files[vk.zipPath] = vk.content;
+  }
 
   const bytes = new TextEncoder().encode(JSON.stringify(files));
   let binary = "";
