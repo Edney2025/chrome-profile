@@ -1,0 +1,39 @@
+"""Chrome Profile Manager - ponto de entrada da aplicacao."""
+
+import sys
+
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import QApplication
+
+from app.config import Config
+from app.logger import get_logger
+from app.paths import resource_path
+from app.theme import apply_theme
+from app.ui.main_window import MainWindow
+
+def main():
+    QApplication.setApplicationName("Chrome Profile Manager")
+    QApplication.setOrganizationName("ChromeProfileManager")
+
+    app = QApplication(sys.argv)
+    app.setStyle("Fusion")
+
+    logger = get_logger("app")
+    config = Config.load()
+
+    logger.info("Chrome Profile Manager iniciado")
+    logger.info("chrome.exe: %s", config.get("chrome_path") or "(nao encontrado)")
+    logger.info("Pasta de perfis: %s", config.get("user_data_dir"))
+
+    icon_path = resource_path("assets/icon.ico")
+    if icon_path:
+        app.setWindowIcon(QIcon(icon_path))
+
+    apply_theme(app)
+
+    window = MainWindow(config)
+    window.show()
+    return app.exec()
+
+if __name__ == "__main__":
+    sys.exit(main())

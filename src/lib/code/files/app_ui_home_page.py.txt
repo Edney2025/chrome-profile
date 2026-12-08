@@ -1,0 +1,406 @@
+"""Tela inicial: perfis detectados, sites e acoes de abrir e fechar."""
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QProgressBar,
+    QPushButton,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..detector import ProfileError, detect_profiles
+from ..logger import get_logger
+from ..sites import load_sites
+from .widgets import ProfileCard, SiteChip, StatCard, Toast
+from .workers import CloseProfilesWorker, OpenProfilesWorker
+
+log = get_logger("home")
+
+STATUS_TEXT = {
+    "opened": "aberto",
+    "already_open": "ja estava aberto",
+    "failed": "falhou",
+}
+
+class HomePage(QWidget):
+    manage_sites_requested = Signal()
+
+    def __init__(self, config, launcher, parent=None):
+        super().__init__(parent)
+        self.config = config
+        self.launcher = launcher
+        self.profiles = []
+        self.cards = []
+        self.visible_cards = []
+        self.chips = []
+        self.columns = 2
+        self.worker = None
+        self._build()
+        self.reload_sites()
+        if self.config.get("auto_detect"):
+            self.refresh_profiles()
+
+    def _build(self):
+        root = QVBoxLayout(self)
+        root.setContentsMargins(28, 24, 28, 20)
+        root.setSpacing(14)
+
+        header = QHBoxLayout()
+        titles = QVBoxLayout()
+        titles.setSpacing(2)
+        title = QLabel("Perfis do Chrome")
+        title.setObjectName("PageTitle")
+        subtitle = QLabel("Deteccao automatica dos perfis instalados nesta maquina")
+        subtitle.setObjectName("PageSubtitle")
+        titles.addWidget(title)
+        titles.addWidget(subtitle)
+        header.addLayout(titles)
+        header.addStretch(1)
+
+        self.refresh_button = QPushButton("Atualizar perfis")
+        self.refresh_button.setCursor(Qt.PointingHandCursor)
+        self.refresh_button.clicked.connect(self.refresh_profiles)
+        header.addWidget(self.refresh_button)
+        root.addLayout(header)
+
+        stats = QHBoxLayout()
+        stats.setSpacing(12)
+        self.stat_total = StatCard("Perfis encontrados", "0", "#4F8EF7")
+        self.stat_open = StatCard("Abertos agora", "0", "#4ADE80")
+        self.stat_selected = StatCard("Selecionados", "0", "#A78BFA")
+        stats.addWidget(self.stat_total)
+        stats.addWidget(self.stat_open)
+        stats.addWidget(self.stat_selected)
+        root.addLayout(stats)
+
+        root.addWidget(self._sites_card())
+        root.addWidget(self._actions_card())
+
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        container = QWidget()
+        list_layout = QVBoxLayout(container)
+        list_layout.setContentsMargins(0, 0, 0, 0)
+        list_layout.setSpacing(12)
+        self.profiles_grid = QGridLayout()
+        self.profiles_grid.setHorizontalSpacing(12)
+        self.profiles_grid.setVerticalSpacing(12)
+        list_layout.addLayout(self.profiles_grid)
+        list_layout.addStretch(1)
+        self.scroll.setWidget(container)
+        root.addWidget(self.scroll, 1)
+
+        self.toast = Toast(self)
+
+    def _sites_card(self):
+        card = QFrame()
+        card.setObjectName("Card")
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(10)
+
+        head = QHBoxLayout()
+        label = QLabel("Sites para abrir")
+        label.setObjectName("SectionTitle")
+        self.sites_count = QLabel("")
+        self.sites_count.setObjectName("Muted")
+        manage = QPushButton("Gerenciar sites")
+        manage.setObjectName("GhostButton")
+        manage.setCursor(Qt.PointingHandCursor)
+        manage.clicked.connect(self.manage_sites_requested.emit)
+        head.addWidget(label)
+        head.addWidget(self.sites_count)
+        head.addStretch(1)
+        head.addWidget(manage)
+        layout.addLayout(head)
+
+        self.sites_grid = QGridLayout()
+        self.sites_grid.setHorizontalSpacing(8)
+        self.sites_grid.setVerticalSpacing(8)
+        layout.addLayout(self.sites_grid)
+        return card
+
+    def _actions_card(self):
+        card = QFrame()
+        card.setObjectName("Card")
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(10)
+
+        self.open_button = QPushButton("ABRIR PERFIS")
+        self.open_button.setObjectName("PrimaryButton")
+        self.open_button.setMinimumHeight(42)
+        self.open_button.setCursor(Qt.PointingHandCursor)
+        self.open_button.clicked.connect(self.open_selected)
+
+        self.close_all_button = QPushButton("FECHAR TODOS")
+        self.close_all_button.setObjectName("DangerButton")
+        self.close_all_button.setCursor(Qt.PointingHandCursor)
+        self.close_all_button.clicked.connect(self.close_all)
+
+        self.close_selected_button = QPushButton("FECHAR SELECIONADOS")
+        self.close_selected_button.setCursor(Qt.PointingHandCursor)
+        self.close_selected_button.clicked.connect(self.close_selected)
+
+        self.status_button = QPushButton("ATUALIZAR STATUS")
+        self.status_button.setCursor(Qt.PointingHandCursor)
+        self.status_button.clicked.connect(self.refresh_status)
+
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        row.addWidget(self.open_button, 2)
+        row.addWidget(self.close_all_button, 1)
+        row.addWidget(self.close_selected_button, 1)
+        row.addWidget(self.status_button, 1)
+        layout.addLayout(row)
+
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Pesquisar perfil por nome, diretorio ou conta")
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(self._apply_filter)
+
+        self.select_all_button = QPushButton("Selecionar todos")
+        self.select_all_button.setObjectName("GhostButton")
+        self.select_all_button.setCursor(Qt.PointingHandCursor)
+        self.select_all_button.clicked.connect(self.select_all)
+
+        self.clear_button = QPushButton("Desmarcar todos")
+        self.clear_button.setObjectName("GhostButton")
+        self.clear_button.setCursor(Qt.PointingHandCursor)
+        self.clear_button.clicked.connect(self.clear_selection)
+
+        tools = QHBoxLayout()
+        tools.setSpacing(8)
+        tools.addWidget(self.search, 1)
+        tools.addWidget(self.select_all_button)
+        tools.addWidget(self.clear_button)
+        layout.addLayout(tools)
+
+        self.progress = QProgressBar()
+        self.progress.setVisible(False)
+        self.progress.setTextVisible(False)
+        layout.addWidget(self.progress)
+
+        self.status_label = QLabel("Pronto")
+        self.status_label.setObjectName("Muted")
+        layout.addWidget(self.status_label)
+        return card
+
+    def refresh_profiles(self):
+        try:
+            self.profiles = detect_profiles(self.config.get("user_data_dir"))
+        except ProfileError as exc:
+            log.error("Falha na deteccao: %s", exc)
+            self.profiles = []
+            self._render_cards()
+            self.status_label.setText(str(exc))
+            self.toast.show_message(str(exc), "error", 4200)
+            return
+
+        self._render_cards()
+        self.refresh_status()
+        self.stat_total.set_value(len(self.profiles))
+        self.status_label.setText("%d perfis encontrados" % len(self.profiles))
+        self.toast.show_message("%d perfis encontrados" % len(self.profiles), "success")
+
+    def _render_cards(self):
+        for card in self.cards:
+            card.setParent(None)
+            card.deleteLater()
+        self.cards = []
+        while self.profiles_grid.count():
+            self.profiles_grid.takeAt(0)
+
+        for profile in self.profiles:
+            card = ProfileCard(profile)
+            card.selection_changed.connect(self._update_selected_stat)
+            card.open_requested.connect(self.open_single)
+            card.close_requested.connect(self.close_single)
+            self.cards.append(card)
+
+        self._apply_filter()
+        self._update_selected_stat()
+
+    def _rebuild_grid(self):
+        while self.profiles_grid.count():
+            self.profiles_grid.takeAt(0)
+        for index, card in enumerate(self.visible_cards):
+            self.profiles_grid.addWidget(card, index // self.columns, index % self.columns)
+
+    def reload_sites(self):
+        while self.sites_grid.count():
+            item = self.sites_grid.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        self.chips = []
+
+        for index, site in enumerate(load_sites()):
+            chip = SiteChip(site)
+            chip.toggled.connect(self._update_sites_count)
+            self.sites_grid.addWidget(chip, index // 4, index % 4)
+            self.chips.append(chip)
+        self._update_sites_count()
+
+    def _update_sites_count(self):
+        total = len(self.chips)
+        selected = len([chip for chip in self.chips if chip.isChecked()])
+        self.sites_count.setText("· %d de %d selecionados" % (selected, total))
+
+    def _selected_urls(self):
+        return [chip.site.get("url") for chip in self.chips if chip.isChecked()]
+
+    def select_all(self):
+        for card in self.cards:
+            card.set_checked(True)
+        self._update_selected_stat()
+
+    def clear_selection(self):
+        for card in self.cards:
+            card.set_checked(False)
+        self._update_selected_stat()
+
+    def _update_selected_stat(self):
+        self.stat_selected.set_value(len([card for card in self.cards if card.is_checked()]))
+
+    def _apply_filter(self):
+        term = self.search.text()
+        visible = []
+        for card in self.cards:
+            matches = card.matches(term)
+            card.setVisible(matches)
+            if matches:
+                visible.append(card)
+        self.visible_cards = visible
+        self._rebuild_grid()
+
+    def open_selected(self):
+        directories = [card.profile.directory for card in self.cards if card.is_checked()]
+        if not directories:
+            self.toast.show_message("Selecione pelo menos um perfil", "warning")
+            return
+        self._open_directories(directories)
+
+    def open_single(self, directory):
+        self._open_directories([directory])
+
+    def _open_directories(self, directories):
+        if self.worker is not None and self.worker.isRunning():
+            return
+        if not self._selected_urls():
+            self.toast.show_message("Selecione pelo menos um site", "warning")
+            return
+
+        self._set_busy(True)
+        self.progress.setVisible(True)
+        self.progress.setRange(0, len(directories))
+        self.progress.setValue(0)
+        self.status_label.setText("Abrindo %d perfil(is)..." % len(directories))
+
+        worker = OpenProfilesWorker(
+            self.launcher,
+            directories,
+            self._selected_urls(),
+            mode=self.config.get("open_mode") or "sequential",
+            delay_ms=self.config.get("open_delay_ms") or 0,
+            max_parallel=self.config.get("max_parallel") or 3,
+        )
+        worker.progress.connect(self._on_open_progress)
+        worker.finished_ok.connect(self._on_open_finished)
+        self.worker = worker
+        worker.start()
+
+    def _on_open_progress(self, index, total, directory, status):
+        self.progress.setValue(index)
+        self.status_label.setText(
+            "%d/%d · %s: %s" % (index, total, directory, STATUS_TEXT.get(status, status))
+        )
+
+    def _on_open_finished(self, opened, skipped, failed):
+        self._set_busy(False)
+        self.progress.setVisible(False)
+        self.worker = None
+        self.refresh_status()
+        self.status_label.setText(
+            "Concluido · %d aberto(s) · %d ignorado(s) · %d falha(s)" % (opened, skipped, failed)
+        )
+        kind = "success" if failed == 0 else "warning"
+        self.toast.show_message("%d perfil(is) aberto(s)" % opened, kind)
+
+    def close_single(self, directory):
+        self._close_directories([directory])
+
+    def close_selected(self):
+        directories = [card.profile.directory for card in self.cards if card.is_checked()]
+        if not directories:
+            self.toast.show_message("Selecione pelo menos um perfil", "warning")
+            return
+        self._close_directories(directories)
+
+    def close_all(self):
+        if not self.launcher.launched:
+            self.toast.show_message("Nenhuma janela aberta pelo gerenciador", "warning")
+            return
+        directories = [item.get("directory") for item in self.launcher.launched.values()]
+        self._close_directories(directories)
+
+    def _close_directories(self, directories):
+        if self.worker is not None and self.worker.isRunning():
+            return
+        self._set_busy(True)
+        self.status_label.setText("Fechando %d perfil(is)..." % len(directories))
+        worker = CloseProfilesWorker(self.launcher, directories)
+        worker.finished_ok.connect(self._on_close_finished)
+        self.worker = worker
+        worker.start()
+
+    def _on_close_finished(self, closed, skipped):
+        self._set_busy(False)
+        self.worker = None
+        self.refresh_status()
+        self.status_label.setText("%d janela(s) fechada(s) · %d ignorada(s)" % (closed, skipped))
+        kind = "success" if closed else "warning"
+        self.toast.show_message("%d janela(s) fechada(s)" % closed, kind)
+
+    def refresh_status(self):
+        open_dirs = self.launcher.open_directories()
+        count = 0
+        for card in self.cards:
+            is_open = card.profile.directory.lower() in open_dirs
+            card.set_open(is_open)
+            if is_open:
+                count += 1
+        self.stat_open.set_value(count)
+        return count
+
+    def _set_busy(self, busy):
+        for button in (
+            self.open_button,
+            self.close_all_button,
+            self.close_selected_button,
+            self.status_button,
+            self.refresh_button,
+        ):
+            button.setEnabled(not busy)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        width = self.width()
+        if width < 880:
+            columns = 1
+        elif width < 1340:
+            columns = 2
+        else:
+            columns = 3
+        if columns != self.columns:
+            self.columns = columns
+            self._rebuild_grid()
+        if self.toast.isVisible():
+            self.toast.reposition()

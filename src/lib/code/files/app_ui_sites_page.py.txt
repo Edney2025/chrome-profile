@@ -1,0 +1,192 @@
+"""Tela de sites: adicionar, editar e excluir."""
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..logger import get_logger
+from ..sites import SiteError, add_site, delete_site, load_sites, update_site
+from .widgets import Toast
+
+log = get_logger("sites_page")
+
+class SiteRow(QFrame):
+    edit_requested = Signal(dict)
+    delete_requested = Signal(dict)
+
+    def __init__(self, site, parent=None):
+        super().__init__(parent)
+        self.site = site
+        self.setObjectName("Card")
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setSpacing(12)
+
+        texts = QVBoxLayout()
+        texts.setSpacing(2)
+        name = QLabel(site.get("name") or "Sem nome")
+        name.setStyleSheet("font-size: 13px; font-weight: 600; color: #F2F7FF;")
+        url = QLabel(site.get("url", ""))
+        url.setObjectName("Muted")
+        texts.addWidget(name)
+        texts.addWidget(url)
+        layout.addLayout(texts, 1)
+
+        edit = QPushButton("Editar")
+        edit.setObjectName("GhostButton")
+        edit.setCursor(Qt.PointingHandCursor)
+        edit.clicked.connect(lambda: self.edit_requested.emit(self.site))
+
+        remove = QPushButton("Excluir")
+        remove.setObjectName("DangerButton")
+        remove.setCursor(Qt.PointingHandCursor)
+        remove.clicked.connect(lambda: self.delete_requested.emit(self.site))
+
+        layout.addWidget(edit)
+        layout.addWidget(remove)
+
+class SitesPage(QWidget):
+    sites_changed = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.editing_id = None
+        self._build()
+        self.reload()
+        self.toast = Toast(self)
+
+    def _build(self):
+        root = QVBoxLayout(self)
+        root.setContentsMargins(28, 24, 28, 20)
+        root.setSpacing(12)
+
+        title = QLabel("Sites")
+        title.setObjectName("PageTitle")
+        subtitle = QLabel("Sites que podem ser abertos nos perfis selecionados")
+        subtitle.setObjectName("PageSubtitle")
+        root.addWidget(title)
+        root.addWidget(subtitle)
+
+        form = QFrame()
+        form.setObjectName("Card")
+        form_layout = QVBoxLayout(form)
+        form_layout.setContentsMargins(16, 14, 16, 14)
+        form_layout.setSpacing(9)
+
+        self.name_input = QLineEdit()
+        self.name_input.setPlaceholderText("Nome do site (ex: YouTube)")
+
+        self.url_input = QLineEdit()
+        self.url_input.setPlaceholderText("https://www.exemplo.com")
+        self.url_input.returnPressed.connect(self.submit)
+
+        self.save_button = QPushButton("Adicionar site")
+        self.save_button.setObjectName("PrimaryButton")
+        self.save_button.setCursor(Qt.PointingHandCursor)
+        self.save_button.clicked.connect(self.submit)
+
+        self.cancel_button = QPushButton("Cancelar")
+        self.cancel_button.setObjectName("GhostButton")
+        self.cancel_button.setCursor(Qt.PointingHandCursor)
+        self.cancel_button.clicked.connect(self.reset_form)
+        self.cancel_button.setVisible(False)
+
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        row.addWidget(self.name_input, 1)
+        row.addWidget(self.url_input, 2)
+        row.addWidget(self.save_button)
+        row.addWidget(self.cancel_button)
+        form_layout.addLayout(row)
+
+        self.error_label = QLabel("")
+        self.error_label.setStyleSheet("color: #F87171; font-size: 11px;")
+        self.error_label.setVisible(False)
+        form_layout.addWidget(self.error_label)
+
+        root.addWidget(form)
+
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        container = QWidget()
+        self.list_layout = QVBoxLayout(container)
+        self.list_layout.setContentsMargins(0, 0, 0, 0)
+        self.list_layout.setSpacing(8)
+        self.scroll.setWidget(container)
+        root.addWidget(self.scroll, 1)
+
+    def reload(self):
+        while self.list_layout.count():
+            item = self.list_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+
+        for site in load_sites():
+            row = SiteRow(site)
+            row.edit_requested.connect(self.start_edit)
+            row.delete_requested.connect(self.remove_site)
+            self.list_layout.addWidget(row)
+        self.list_layout.addStretch(1)
+
+    def submit(self):
+        try:
+            if self.editing_id:
+                update_site(self.editing_id, self.name_input.text(), self.url_input.text())
+                message = "Site atualizado"
+            else:
+                add_site(self.name_input.text(), self.url_input.text())
+                message = "Site adicionado"
+        except SiteError as exc:
+            self.error_label.setText(str(exc))
+            self.error_label.setVisible(True)
+            return
+
+        self.reset_form()
+        self.reload()
+        self.sites_changed.emit()
+        self.toast.show_message(message, "success")
+
+    def start_edit(self, site):
+        self.editing_id = site.get("id")
+        self.name_input.setText(site.get("name", ""))
+        self.url_input.setText(site.get("url", ""))
+        self.save_button.setText("Salvar alteracoes")
+        self.cancel_button.setVisible(True)
+        self.name_input.setFocus()
+
+    def remove_site(self, site):
+        answer = QMessageBox.question(
+            self,
+            "Excluir site",
+            "Remover %s da lista?" % (site.get("name") or site.get("url")),
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if answer != QMessageBox.Yes:
+            return
+        delete_site(site.get("id"))
+        if self.editing_id == site.get("id"):
+            self.reset_form()
+        self.reload()
+        self.sites_changed.emit()
+        self.toast.show_message("Site removido", "success")
+
+    def reset_form(self):
+        self.editing_id = None
+        self.name_input.clear()
+        self.url_input.clear()
+        self.save_button.setText("Adicionar site")
+        self.cancel_button.setVisible(False)
+        self.error_label.setVisible(False)

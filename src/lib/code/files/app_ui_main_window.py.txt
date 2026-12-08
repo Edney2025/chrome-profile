@@ -1,0 +1,105 @@
+"""Janela principal: menu lateral e troca de telas."""
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QPushButton,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..launcher import Launcher
+from .home_page import HomePage
+from .logs_page import LogsPage
+from .settings_page import SettingsPage
+from .sites_page import SitesPage
+
+NAV_ITEMS = ("Inicio", "Sites", "Configuracoes", "Logs")
+
+class MainWindow(QMainWindow):
+    def __init__(self, config):
+        super().__init__()
+        self.config = config
+        self.launcher = Launcher(config)
+        self.setWindowTitle("Chrome Profile Manager")
+        self.resize(1260, 830)
+        self.setMinimumSize(1000, 660)
+        self._build()
+
+    def _build(self):
+        central = QWidget()
+        self.setCentralWidget(central)
+
+        layout = QHBoxLayout(central)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        layout.addWidget(self._sidebar())
+
+        self.stack = QStackedWidget()
+        self.home_page = HomePage(self.config, self.launcher)
+        self.sites_page = SitesPage()
+        self.settings_page = SettingsPage(self.config)
+        self.logs_page = LogsPage()
+        for page in (self.home_page, self.sites_page, self.settings_page, self.logs_page):
+            self.stack.addWidget(page)
+        layout.addWidget(self.stack, 1)
+
+        self.home_page.manage_sites_requested.connect(lambda: self.select_page(1))
+        self.sites_page.sites_changed.connect(self.home_page.reload_sites)
+        self.settings_page.settings_saved.connect(self.on_settings_saved)
+
+        self.select_page(0)
+
+    def _sidebar(self):
+        sidebar = QFrame()
+        sidebar.setObjectName("Sidebar")
+        sidebar.setFixedWidth(230)
+
+        layout = QVBoxLayout(sidebar)
+        layout.setContentsMargins(14, 24, 14, 16)
+        layout.setSpacing(4)
+
+        brand = QLabel("Chrome Profile")
+        brand.setObjectName("BrandTitle")
+        brand_sub = QLabel("MANAGER")
+        brand_sub.setObjectName("BrandSubtitle")
+        layout.addWidget(brand)
+        layout.addWidget(brand_sub)
+        layout.addSpacing(24)
+
+        self.nav_group = QButtonGroup(self)
+        self.nav_group.setExclusive(True)
+        for index, label in enumerate(NAV_ITEMS):
+            button = QPushButton(label)
+            button.setObjectName("NavButton")
+            button.setCheckable(True)
+            button.setCursor(Qt.PointingHandCursor)
+            self.nav_group.addButton(button, index)
+            layout.addWidget(button)
+        self.nav_group.idClicked.connect(self.select_page)
+
+        layout.addStretch(1)
+
+        version = QLabel("v1.0.0 · Windows 11 64 bits")
+        version.setObjectName("Muted")
+        layout.addWidget(version)
+        return sidebar
+
+    def select_page(self, index):
+        self.stack.setCurrentIndex(index)
+        button = self.nav_group.button(index)
+        if button is not None:
+            button.setChecked(True)
+        if index == 0:
+            self.home_page.refresh_status()
+        elif index == 3:
+            self.logs_page.refresh()
+
+    def on_settings_saved(self):
+        self.home_page.refresh_profiles()

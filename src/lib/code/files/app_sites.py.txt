@@ -1,0 +1,114 @@
+"""Cadastro de sites, gravado em sites.json na pasta do usuario."""
+
+import json
+import os
+import uuid
+from urllib.parse import urlparse
+
+from .logger import get_logger
+from .paths import sites_path
+
+log = get_logger("sites")
+
+DEFAULT_SITES = [
+    ("Google", "https://www.google.com"),
+    ("YouTube", "https://www.youtube.com"),
+    ("Facebook", "https://www.facebook.com"),
+    ("Instagram", "https://www.instagram.com"),
+    ("TikTok", "https://www.tiktok.com"),
+    ("WhatsApp", "https://web.whatsapp.com"),
+    ("Gmail", "https://mail.google.com"),
+    ("X", "https://x.com"),
+    ("LinkedIn", "https://www.linkedin.com"),
+]
+
+class SiteError(Exception):
+    """URL ou nome invalido."""
+
+def normalize_url(value):
+    url = (value or "").strip()
+    if not url:
+        raise SiteError("Informe a URL do site.")
+    if not url.lower().startswith(("http://", "https://")):
+        url = "https://" + url
+    parsed = urlparse(url)
+    host = parsed.netloc or ""
+    if not host or "." not in host:
+        raise SiteError("URL invalida. Use algo como https://www.exemplo.com")
+    return url
+
+def _new_site(name, url):
+    return {"id": uuid.uuid4().hex[:10], "name": name, "url": url}
+
+def load_sites():
+    path = sites_path()
+    if not os.path.isfile(path):
+        sites = [_new_site(name, url) for name, url in DEFAULT_SITES]
+        save_sites(sites)
+        return sites
+
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError) as exc:
+        log.error("Falha ao ler sites.json: %s", exc)
+        return [_new_site(name, url) for name, url in DEFAULT_SITES]
+
+    sites = []
+    if isinstance(data, list):
+        for item in data:
+            if not isinstance(item, dict):
+                continue
+            url = (item.get("url") or "").strip()
+            name = (item.get("name") or "").strip() or url
+            if not url:
+                continue
+            sites.append(
+                {
+                    "id": item.get("id") or uuid.uuid4().hex[:10],
+                    "name": name,
+                    "url": url,
+                }
+            )
+    return sites
+
+def save_sites(sites):
+    path = sites_path()
+    try:
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(sites, handle, indent=2, ensure_ascii=False)
+        return True
+    except OSError as exc:
+        log.error("Falha ao salvar sites: %s", exc)
+        return False
+
+def add_site(name, url):
+    name = (name or "").strip()
+    if not name:
+        raise SiteError("Informe um nome para o site.")
+    site = _new_site(name, normalize_url(url))
+    sites = load_sites()
+    sites.append(site)
+    save_sites(sites)
+    log.info("Site adicionado: %s (%s)", site["name"], site["url"])
+    return site
+
+def update_site(site_id, name, url):
+    name = (name or "").strip()
+    if not name:
+        raise SiteError("Informe um nome para o site.")
+    sites = load_sites()
+    for site in sites:
+        if site.get("id") == site_id:
+            site["name"] = name
+            site["url"] = normalize_url(url)
+            save_sites(sites)
+            log.info("Site atualizado: %s", name)
+            return site
+    raise SiteError("Site nao encontrado.")
+
+def delete_site(site_id):
+    sites = [site for site in load_sites() if site.get("id") != site_id]
+    save_sites(sites)
+    log.info("Site removido: %s", site_id)
+    return sites

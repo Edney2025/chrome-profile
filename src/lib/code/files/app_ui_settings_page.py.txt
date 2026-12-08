@@ -1,0 +1,201 @@
+"""Tela de configuracoes do programa."""
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QFileDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..logger import get_logger
+from ..paths import default_user_data_dir, detect_chrome_path
+from .widgets import Toast
+
+log = get_logger("settings_page")
+
+class SettingsPage(QWidget):
+    settings_saved = Signal()
+
+    def __init__(self, config, parent=None):
+        super().__init__(parent)
+        self.config = config
+        self._build()
+        self.load_values()
+        self.toast = Toast(self)
+
+    def _build(self):
+        root = QVBoxLayout(self)
+        root.setContentsMargins(28, 24, 28, 20)
+        root.setSpacing(12)
+
+        title = QLabel("Configuracoes")
+        title.setObjectName("PageTitle")
+        subtitle = QLabel("Caminhos, velocidade e forma de abertura dos perfis")
+        subtitle.setObjectName("PageSubtitle")
+        root.addWidget(title)
+        root.addWidget(subtitle)
+
+        root.addWidget(self._paths_card())
+        root.addWidget(self._behavior_card())
+
+        footer = QHBoxLayout()
+        footer.addStretch(1)
+        self.save_button = QPushButton("Salvar configuracoes")
+        self.save_button.setObjectName("PrimaryButton")
+        self.save_button.setCursor(Qt.PointingHandCursor)
+        self.save_button.clicked.connect(self.save)
+        footer.addWidget(self.save_button)
+        root.addLayout(footer)
+        root.addStretch(1)
+
+    def _paths_card(self):
+        card = QFrame()
+        card.setObjectName("Card")
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(10)
+
+        header = QLabel("Caminhos")
+        header.setObjectName("SectionTitle")
+        layout.addWidget(header)
+
+        chrome_row = QHBoxLayout()
+        chrome_row.setSpacing(8)
+        self.chrome_input = QLineEdit()
+        self.chrome_input.setPlaceholderText("C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe")
+        chrome_browse = QPushButton("Procurar")
+        chrome_browse.setCursor(Qt.PointingHandCursor)
+        chrome_browse.clicked.connect(self.pick_chrome)
+        chrome_auto = QPushButton("Detectar")
+        chrome_auto.setObjectName("GhostButton")
+        chrome_auto.setCursor(Qt.PointingHandCursor)
+        chrome_auto.clicked.connect(self.auto_chrome)
+        chrome_row.addWidget(QLabel("chrome.exe"))
+        chrome_row.addWidget(self.chrome_input, 1)
+        chrome_row.addWidget(chrome_browse)
+        chrome_row.addWidget(chrome_auto)
+        layout.addLayout(chrome_row)
+
+        data_row = QHBoxLayout()
+        data_row.setSpacing(8)
+        self.data_input = QLineEdit()
+        self.data_input.setPlaceholderText("C:\\Users\\voce\\AppData\\Local\\Google\\Chrome\\User Data")
+        data_browse = QPushButton("Procurar")
+        data_browse.setCursor(Qt.PointingHandCursor)
+        data_browse.clicked.connect(self.pick_user_data)
+        data_auto = QPushButton("Padrao")
+        data_auto.setObjectName("GhostButton")
+        data_auto.setCursor(Qt.PointingHandCursor)
+        data_auto.clicked.connect(self.auto_user_data)
+        data_row.addWidget(QLabel("Perfis"))
+        data_row.addWidget(self.data_input, 1)
+        data_row.addWidget(data_browse)
+        data_row.addWidget(data_auto)
+        layout.addLayout(data_row)
+
+        hint = QLabel(
+            "O programa apenas le esses caminhos. Nenhum arquivo do Chrome e alterado."
+        )
+        hint.setObjectName("Muted")
+        layout.addWidget(hint)
+        return card
+
+    def _behavior_card(self):
+        card = QFrame()
+        card.setObjectName("Card")
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(10)
+
+        header = QLabel("Comportamento")
+        header.setObjectName("SectionTitle")
+        layout.addWidget(header)
+
+        self.auto_detect = QCheckBox("Detectar perfis automaticamente ao abrir o programa")
+        self.auto_detect.setCursor(Qt.PointingHandCursor)
+        layout.addWidget(self.auto_detect)
+
+        mode_row = QHBoxLayout()
+        mode_row.setSpacing(8)
+        self.mode_combo = QComboBox()
+        self.mode_combo.addItem("Sequencial (um por vez)", "sequential")
+        self.mode_combo.addItem("Paralelo (varios ao mesmo tempo)", "parallel")
+        mode_row.addWidget(QLabel("Modo de abertura"))
+        mode_row.addWidget(self.mode_combo, 1)
+        layout.addLayout(mode_row)
+
+        delay_row = QHBoxLayout()
+        delay_row.setSpacing(8)
+        self.delay_spin = QSpinBox()
+        self.delay_spin.setRange(0, 10000)
+        self.delay_spin.setSingleStep(100)
+        self.delay_spin.setSuffix(" ms")
+        delay_row.addWidget(QLabel("Intervalo entre aberturas"))
+        delay_row.addWidget(self.delay_spin, 1)
+        layout.addLayout(delay_row)
+
+        parallel_row = QHBoxLayout()
+        parallel_row.setSpacing(8)
+        self.parallel_spin = QSpinBox()
+        self.parallel_spin.setRange(1, 10)
+        parallel_row.addWidget(QLabel("Maximo de aberturas simultaneas"))
+        parallel_row.addWidget(self.parallel_spin, 1)
+        layout.addLayout(parallel_row)
+
+        hint = QLabel(
+            "No modo paralelo, use 2 ou 3 para nao sobrecarregar o computador."
+        )
+        hint.setObjectName("Muted")
+        layout.addWidget(hint)
+        return card
+
+    def load_values(self):
+        self.chrome_input.setText(self.config.get("chrome_path") or "")
+        self.data_input.setText(self.config.get("user_data_dir") or "")
+        self.auto_detect.setChecked(bool(self.config.get("auto_detect")))
+        index = self.mode_combo.findData(self.config.get("open_mode"))
+        self.mode_combo.setCurrentIndex(index if index >= 0 else 0)
+        self.delay_spin.setValue(int(self.config.get("open_delay_ms") or 0))
+        self.parallel_spin.setValue(int(self.config.get("max_parallel") or 3))
+
+    def pick_chrome(self):
+        path, _filter = QFileDialog.getOpenFileName(
+            self, "Selecione o chrome.exe", "", "Executavel (*.exe)"
+        )
+        if path:
+            self.chrome_input.setText(path)
+
+    def pick_user_data(self):
+        path = QFileDialog.getExistingDirectory(self, "Selecione a pasta User Data")
+        if path:
+            self.data_input.setText(path)
+
+    def auto_chrome(self):
+        path = detect_chrome_path()
+        if path:
+            self.chrome_input.setText(path)
+            self.toast.show_message("Chrome encontrado", "success")
+        else:
+            self.toast.show_message("Chrome nao encontrado automaticamente", "warning")
+
+    def auto_user_data(self):
+        self.data_input.setText(default_user_data_dir())
+
+    def save(self):
+        self.config.set("chrome_path", self.chrome_input.text().strip())
+        self.config.set("user_data_dir", self.data_input.text().strip())
+        self.config.set("auto_detect", self.auto_detect.isChecked())
+        self.config.set("open_mode", self.mode_combo.currentData())
+        self.config.set("open_delay_ms", self.delay_spin.value())
+        self.config.set("max_parallel", self.parallel_spin.value())
+        self.config.save()
+        self.settings_saved.emit()
+        self.toast.show_message("Configuracoes salvas", "success")

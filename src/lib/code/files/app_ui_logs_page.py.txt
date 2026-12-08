@@ -1,0 +1,73 @@
+"""Visualizador do arquivo de log."""
+
+import os
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QHBoxLayout,
+    QLabel,
+    QPlainTextEdit,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..logger import get_logger, log_file_path
+from ..paths import logs_dir
+
+log = get_logger("logs_page")
+
+class LogsPage(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._build()
+        self.refresh()
+
+    def _build(self):
+        root = QVBoxLayout(self)
+        root.setContentsMargins(28, 24, 28, 20)
+        root.setSpacing(12)
+
+        title = QLabel("Log")
+        title.setObjectName("PageTitle")
+        subtitle = QLabel("Registro de aberturas, fechamentos e erros")
+        subtitle.setObjectName("PageSubtitle")
+        root.addWidget(title)
+        root.addWidget(subtitle)
+
+        actions = QHBoxLayout()
+        refresh_button = QPushButton("Atualizar")
+        refresh_button.setCursor(Qt.PointingHandCursor)
+        refresh_button.clicked.connect(self.refresh)
+        folder_button = QPushButton("Abrir pasta de logs")
+        folder_button.setObjectName("GhostButton")
+        folder_button.setCursor(Qt.PointingHandCursor)
+        folder_button.clicked.connect(self.open_folder)
+        actions.addWidget(refresh_button)
+        actions.addWidget(folder_button)
+        actions.addStretch(1)
+        root.addLayout(actions)
+
+        self.viewer = QPlainTextEdit()
+        self.viewer.setReadOnly(True)
+        self.viewer.setLineWrapMode(QPlainTextEdit.NoWrap)
+        root.addWidget(self.viewer, 1)
+
+    def refresh(self):
+        path = log_file_path()
+        lines = []
+        if path and os.path.isfile(path):
+            try:
+                with open(path, "r", encoding="utf-8", errors="replace") as handle:
+                    lines = handle.readlines()[-600:]
+            except OSError:
+                lines = []
+        self.viewer.setPlainText("".join(lines) if lines else "Nenhum registro ainda.")
+        self.viewer.verticalScrollBar().setValue(self.viewer.verticalScrollBar().maximum())
+
+    def open_folder(self):
+        target = logs_dir()
+        try:
+            os.startfile(target)
+        except (AttributeError, OSError):
+            pass

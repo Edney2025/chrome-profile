@@ -1,0 +1,74 @@
+"""Log em arquivo, compartilhado por todos os modulos."""
+
+import logging
+import os
+from logging.handlers import RotatingFileHandler
+
+from .paths import logs_dir
+
+_CONFIGURED = False
+LOG_FILE = ""
+
+def _configure():
+    global _CONFIGURED, LOG_FILE
+    if _CONFIGURED:
+        return
+
+    LOG_FILE = os.path.join(logs_dir(), "app.log")
+    root = logging.getLogger("cpm")
+    root.setLevel(logging.INFO)
+    if root.handlers:
+        _CONFIGURED = True
+        return
+
+    formatter = logging.Formatter(
+        "%(asctime)s | %(levelname)-7s | %(name)-14s | %(message)s",
+        datefmt="%d/%m/%Y %H:%M:%S",
+    )
+
+    try:
+        file_handler = RotatingFileHandler(
+            LOG_FILE, maxBytes=1_000_000, backupCount=3, encoding="utf-8"
+        )
+        file_handler.setFormatter(formatter)
+        root.addHandler(file_handler)
+    except OSError:
+        pass
+
+    stream = logging.StreamHandler()
+    stream.setFormatter(formatter)
+    root.addHandler(stream)
+    _CONFIGURED = True
+
+def get_logger(name="cpm"):
+    _configure()
+    return logging.getLogger("cpm." + name)
+
+def log_file_path():
+    _configure()
+    return LOG_FILE
+
+def _configure():
+    global _CONFIGURED, LOG_FILE
+    if _CONFIGURED:
+        return
+    LOG_FILE = os.path.join(logs_dir(), "app.log")
+    root = logging.getLogger("cpm")
+    root.setLevel(logging.INFO)
+    root.propagate = False
+    formatter = logging.Formatter(
+        "%(asctime)s | %(levelname)-7s | %(name)-14s | %(message)s",
+        "%d/%m/%Y %H:%M:%S",
+    )
+    try:
+        file_handler = RotatingFileHandler(
+            LOG_FILE, maxBytes=1_000_000, backupCount=3, encoding="utf-8"
+        )
+        file_handler.setFormatter(formatter)
+        root.addHandler(file_handler)
+    except OSError:
+        pass
+    stream_handler = logging.StreamHandler()
+    stream_handler.setFormatter(formatter)
+    root.addHandler(stream_handler)
+    _CONFIGURED = True

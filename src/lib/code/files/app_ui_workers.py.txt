@@ -1,0 +1,82 @@
+"""Threads que executam abertura e fechamento sem travar a interface."""
+
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+from PySide6.QtCore import QThread, Signal
+
+from ..launcher import LauncherError
+from ..logger import get_logger
+
+log = get_logger("workers")
+
+class OpenProfilesWorker(QThread):
+    progress = Signal(int, int, str, str)
+    finished_ok = Signal(int, int, int)
+
+    def __init__(
+        self,
+        launcher,
+        directories,
+        urls,
+        mode="sequential",
+        delay_ms=700,
+        max_parallel=3,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.launcher = launcher
+        self.directories = list(directories)
+        self.urls = list(urls)
+        self.mode = mode
+        self.delay_ms = max(0, int(delay_ms))
+        self.max_parallel = max(1, int(max_parallel))
+
+    def _open_one(self, directory):
+        try:
+            return self.launcher.open_profile(directory, self.urls)
+        except LauncherError as exc:
+            log.error("Falha ao abrir %s: %s", directory, exc)
+            return "failed"
+
+    def run(self):
+        total = len(self.directories)
+        counts = {"opened": 0, "already_open": 0, "failed": 0}
+
+        if self.mode == "parallel":
+            with ThreadPoolExecutor(max_workers=self.max_parallel) as pool:
+                futures = {pool.submit(self._open_one, item): item for item in self.directories}
+                done = 0
+                for future in as_completed(futures):
+                    directory = futures[future]
+                    status = future.result()
+                    counts[status] = counts.get(status, 0) + 1
+                    done += 1
+                    self.progress.emit(done, total, directory, status)
+        else:
+            for index, directory in enumerate(self.directories, start=1):
+                status = self._open_one(directory)
+                counts[status] = counts.get(status, 0) + 1
+                self.progress.emit(index, total, directory, status)
+                if self.delay_ms and index < total:
+                    self.msleep(self.delay_ms)
+
+        self.finished_ok.emit(counts["opened"], counts["already_open"], counts["failed"])
+
+class CloseProfilesWorker(QThread):
+    finished_ok = Signal(int, int)
+
+    def __init__(self, launcher, directories, parent=None):
+        super().__init__(parent)
+        self.launcher = launcher
+        self.directories = list(directories)
+
+    def run(self):
+        closed = 0
+        skipped = 0
+        for directory in self.directories:
+            status = self.launcher.close_profile(directory)
+            if status == "closed":
+                closed += 1
+            else:
+                skipped += 1
+        self.finished_ok.emit(closed, skipped)

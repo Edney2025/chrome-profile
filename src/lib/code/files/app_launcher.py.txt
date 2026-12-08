@@ -1,0 +1,203 @@
+"""Abertura e fechamento de perfis do Chrome, rastreando apenas o que foi iniciado aqui."""
+
+import os
+import subprocess
+import time
+
+import psutil
+
+from .logger import get_logger
+
+log = get_logger("launcher")
+
+CHROME_NAMES = {"chrome.exe", "chrome"}
+CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+
+class LauncherError(Exception):
+    """Falha ao abrir ou fechar uma instancia do Chrome."""
+
+def _iter_chrome_processes():
+    for process in psutil.process_iter(["pid", "name", "cmdline"]):
+        try:
+            name = (process.info.get("name") or "").lower()
+            if name not in CHROME_NAMES:
+                continue
+            cmdline = process.info.get("cmdline") or []
+            if not cmdline:
+                continue
+            yield process.info["pid"], cmdline
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+
+def _flag_value(cmdline, flag):
+    for argument in cmdline:
+        if argument.lower().startswith(flag):
+            parts = argument.split("=", 1)
+            if len(parts) == 2:
+                return parts[1].strip('"')
+    return None
+
+def _is_child_process(cmdline):
+    return any(argument.lower().startswith("--type=") for argument in cmdline)
+
+def running_directories(user_data_dir=""):
+    """Diretorios de perfil com janela aberta agora (somente processos principais)."""
+    open_dirs = set()
+    target = os.path.normcase(user_data_dir) if user_data_dir else ""
+    for _pid, cmdline in _iter_chrome_processes():
+        if _is_child_process(cmdline):
+            continue
+        data_dir = _flag_value(cmdline, "--user-data-dir=")
+        if data_dir and target and os.path.normcase(data_dir) != target:
+            continue
+        profile_dir = _flag_value(cmdline, "--profile-directory=")
+        open_dirs.add((profile_dir or "Default").lower())
+    return open_dirs
+
+def _terminate(pid, timeout=6.0):
+    try:
+        process = psutil.Process(pid)
+    except psutil.NoSuchProcess:
+        return True
+    except psutil.Error:
+        return False
+
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["taskkill", "/PID", str(pid)],
+                capture_output=True,
+                creationflags=CREATE_NO_WINDOW,
+                check=False,
+            )
+        except OSError as exc:
+            log.warning("taskkill falhou para %s: %s", pid, exc)
+    else:
+        try:
+            process.terminate()
+        except psutil.Error:
+            pass
+
+    try:
+        process.wait(timeout=timeout)
+        return True
+    except psutil.TimeoutExpired:
+        log.warning("Processo %s nao fechou sozinho, encerrando a forca", pid)
+    except psutil.Error as exc:
+        log.warning("Erro ao aguardar o processo %s: %s", pid, exc)
+        return False
+
+    try:
+        process.kill()
+        process.wait(timeout=timeout)
+        return True
+    except psutil.Error as exc:
+        log.error("Nao foi possivel encerrar o processo %s: %s", pid, exc)
+        return False
+
+class Launcher:
+    """Controla apenas as janelas que o proprio gerenciador iniciou."""
+
+    def __init__(self, config):
+        self.config = config
+        self.launched = {}
+
+    def chrome_path(self):
+        return (self.config.get("chrome_path") or "").strip()
+
+    def open_directories(self):
+        return running_directories(self.config.get("user_data_dir") or "")
+
+    def is_open(self, directory):
+        return directory.lower() in self.open_directories()
+
+    def open_profile(self, directory, urls):
+        chrome = self.chrome_path()
+        if not chrome or not os.path.isfile(chrome):
+            raise LauncherError(
+                "chrome.exe nao encontrado. Ajuste o caminho em Configuracoes."
+            )
+        if not urls:
+            raise LauncherError("Selecione pelo menos um site para abrir.")
+        if self.is_open(directory):
+            log.info("Perfil %s ja esta aberto, ignorando", directory)
+            return "already_open"
+
+        arguments = [
+            chrome,
+            "--new-window",
+            "--no-default-browser-check",
+            "--profile-directory=%s" % directory,
+        ] + list(urls)
+
+        creationflags = 0
+        if os.name == "nt":
+            creationflags = subprocess.CREATE_NEW_PROCESS_GROUP
+
+        try:
+            process = subprocess.Popen(
+                arguments,
+                close_fds=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=creationflags,
+            )
+        except OSError as exc:
+            log.error("Falha ao abrir o perfil %s: %s", directory, exc)
+            raise LauncherError("Nao foi possivel iniciar o Chrome: %s" % exc) from exc
+
+        self.launched[directory.lower()] = {
+            "directory": directory,
+            "pid": process.pid,
+            "started": time.time(),
+        }
+        log.info(
+            "Perfil %s aberto (pid %s) com %d site(s)", directory, process.pid, len(urls)
+        )
+        return "opened"
+
+    def close_profile(self, directory):
+        key = directory.lower()
+        if key not in self.launched:
+            log.warning("Perfil %s nao foi aberto pelo gerenciador", directory)
+            return "not_ours"
+
+        pids = set()
+        record = self.launched.get(key) or {}
+        recorded_pid = record.get("pid")
+        if recorded_pid:
+            try:
+                if psutil.Process(recorded_pid).is_running():
+                    pids.add(recorded_pid)
+            except psutil.Error:
+                pass
+
+        for pid, cmdline in _iter_chrome_processes():
+            if _is_child_process(cmdline):
+                continue
+            profile_dir = _flag_value(cmdline, "--profile-directory=")
+            if (profile_dir or "Default").lower() == key:
+                pids.add(pid)
+
+        if not pids:
+            self.launched.pop(key, None)
+            log.info("Perfil %s ja estava fechado", directory)
+            return "not_running"
+
+        closed = any(_terminate(pid) for pid in pids)
+        self.launched.pop(key, None)
+        log.info("Perfil %s fechado (%d processo(s))", directory, len(pids))
+        return "closed" if closed else "failed"
+
+    def close_all(self):
+        result = {"closed": 0, "skipped": 0, "failed": 0}
+        for key in list(self.launched.keys()):
+            directory = self.launched[key].get("directory", key)
+            status = self.close_profile(directory)
+            if status == "closed":
+                result["closed"] += 1
+            elif status == "failed":
+                result["failed"] += 1
+            else:
+                result["skipped"] += 1
+        return result
