@@ -43,6 +43,36 @@
     --sidebar-ring: 217 91% 60%;
   }
 
+  html.light {
+    --background: 214 32% 96%;
+    --foreground: 220 26% 14%;
+    --card: 0 0% 100%;
+    --card-foreground: 220 26% 14%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 220 26% 14%;
+    --primary: 217 91% 54%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 214 25% 91%;
+    --secondary-foreground: 220 26% 18%;
+    --muted: 214 24% 92%;
+    --muted-foreground: 215 16% 42%;
+    --accent: 210 85% 48%;
+    --accent-foreground: 0 0% 100%;
+    --destructive: 0 72% 48%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 214 20% 84%;
+    --input: 214 20% 84%;
+    --ring: 217 91% 54%;
+    --sidebar-background: 214 28% 98%;
+    --sidebar-foreground: 220 26% 14%;
+    --sidebar-primary: 217 91% 54%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 214 24% 91%;
+    --sidebar-accent-foreground: 220 26% 14%;
+    --sidebar-border: 214 20% 84%;
+    --sidebar-ring: 217 91% 54%;
+  }
+
   html {
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;

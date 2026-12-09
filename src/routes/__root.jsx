@@ -44,7 +44,7 @@ function RootComponent() {
 
 function RootDocument({ children }) {
   return (
-    <html lang="pt-BR">
+    <html lang="pt-BR" className="dark">
       <head>
         <HeadContent />
       </head>

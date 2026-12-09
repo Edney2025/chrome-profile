@@ -18,13 +18,17 @@ import appSites from "./files/app_sites.py.txt?raw";
 import appGroups from "./files/app_groups.py.txt?raw";
 import appLauncher from "./files/app_launcher.py.txt?raw";
 import appAutomations from "./files/app_automations.py.txt?raw";
+import appIconBuilder from "./files/app_icon_builder.py.txt?raw";
 import appMonitor from "./files/app_monitor.py.txt?raw";
 import appBackup from "./files/app_backup.py.txt?raw";
 import appTheme from "./files/app_theme.py.txt?raw";
+import appLocalApi from "./files/app_local_api.py.txt?raw";
 
 import uiInit from "./files/app_ui__init__.py.txt?raw";
 import uiWidgets from "./files/app_ui_widgets.py.txt?raw";
 import uiWorkers from "./files/app_ui_workers.py.txt?raw";
+import uiDashboard from "./files/app_ui_dashboard_page.py.txt?raw";
+import uiBulkLaunch from "./files/app_ui_bulk_launch_page.py.txt?raw";
 import uiHome from "./files/app_ui_home_page.py.txt?raw";
 import uiSites from "./files/app_ui_sites_page.py.txt?raw";
 import uiGroups from "./files/app_ui_groups_page.py.txt?raw";
@@ -54,12 +58,16 @@ export const CODE = {
   "app/groups.py": appGroups,
   "app/launcher.py": appLauncher,
   "app/automations.py": appAutomations,
+  "app/icon_builder.py": appIconBuilder,
   "app/monitor.py": appMonitor,
   "app/backup.py": appBackup,
   "app/theme.py": appTheme,
+  "app/local_api.py": appLocalApi,
   "app/ui/__init__.py": uiInit,
   "app/ui/widgets.py": uiWidgets,
   "app/ui/workers.py": uiWorkers,
+  "app/ui/dashboard_page.py": uiDashboard,
+  "app/ui/bulk_launch_page.py": uiBulkLaunch,
   "app/ui/home_page.py": uiHome,
   "app/ui/sites_page.py": uiSites,
   "app/ui/groups_page.py": uiGroups,

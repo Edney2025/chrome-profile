@@ -96,7 +96,7 @@ def _ensure_seeded(db):
             )
 
 
-def load_sites(category_id=None, favorites_only=False, db=None):
+def load_sites(category_id=None, favorites_only=False, db=None, custom_order=False):
     database = db or get_db()
     _ensure_seeded(database)
     query = """
@@ -111,7 +111,10 @@ def load_sites(category_id=None, favorites_only=False, db=None):
         params.append(category_id)
     if favorites_only:
         query += " AND s.is_favorite = 1"
-    query += " ORDER BY s.is_favorite DESC, s.sort_order ASC, s.name ASC"
+    if custom_order:
+        query += " ORDER BY s.sort_order ASC, s.name ASC"
+    else:
+        query += " ORDER BY s.is_favorite DESC, s.sort_order ASC, s.name ASC"
 
     with database.connect() as conn:
         rows = conn.execute(query, params).fetchall()
@@ -130,7 +133,7 @@ def load_sites(category_id=None, favorites_only=False, db=None):
             }
             for r in rows
         ]
-    if not category_id and not favorites_only and db is None:
+    if not category_id and not favorites_only and not custom_order and db is None:
         _sync_sites_json(sites)
     return sites
 
@@ -170,17 +173,19 @@ def add_site(name, url, category_id="cat_geral", is_favorite=False, db=None):
     database = db or get_db()
     _ensure_seeded(database)
     now = utc_now()
-    site = {
-        "id": uuid.uuid4().hex[:10],
-        "name": name,
-        "url": clean_url,
-        "category_id": category_id or "cat_geral",
-        "is_favorite": bool(is_favorite),
-        "sort_order": 0,
-        "created_at": now,
-        "updated_at": now,
-    }
     with database.connect() as conn:
+        row = conn.execute("SELECT COALESCE(MAX(sort_order), -1) AS m FROM sites").fetchone()
+        next_order = int(row["m"]) + 1 if row else 0
+        site = {
+            "id": uuid.uuid4().hex[:10],
+            "name": name,
+            "url": clean_url,
+            "category_id": category_id or "cat_geral",
+            "is_favorite": bool(is_favorite),
+            "sort_order": next_order,
+            "created_at": now,
+            "updated_at": now,
+        }
         conn.execute(
             """
             INSERT INTO sites(id, name, url, category_id, is_favorite, sort_order, created_at, updated_at)
@@ -229,6 +234,58 @@ def update_site(site_id, name, url, category_id=None, is_favorite=None, db=None)
     return updated
 
 
+def reorder_sites(ordered_site_ids, db=None):
+    """Reordena a sequencia oficial dos sites (ordem das abas no navegador)."""
+    database = db or get_db()
+    _ensure_seeded(database)
+    now = utc_now()
+    ordered = [str(sid) for sid in (ordered_site_ids or []) if sid]
+    with database.connect() as conn:
+        existing_rows = conn.execute(
+            "SELECT id FROM sites ORDER BY sort_order ASC, name ASC"
+        ).fetchall()
+        existing_ids = [r["id"] for r in existing_rows]
+        seen = set()
+        final_order = []
+        for sid in ordered:
+            if sid in existing_ids and sid not in seen:
+                final_order.append(sid)
+                seen.add(sid)
+        for sid in existing_ids:
+            if sid not in seen:
+                final_order.append(sid)
+                seen.add(sid)
+        for idx, sid in enumerate(final_order):
+            conn.execute(
+                "UPDATE sites SET sort_order = ?, updated_at = ? WHERE id = ?",
+                (idx, now, sid),
+            )
+    sites = load_sites(db=database, custom_order=True)
+    from .automations import sync_bulk_order_with_sites
+
+    sync_bulk_order_with_sites([s["id"] for s in sites], remove_missing=False, db=database)
+    if db is None:
+        _sync_sites_json(sites)
+    return sites
+
+
+def resolve_urls_for_ids(site_ids, db=None):
+    """Resolve uma lista ordenada de site_ids para URLs validas, mantendo a ordem exata."""
+    sites = load_sites(db=db, custom_order=True)
+    by_id = {s["id"]: s for s in sites}
+    urls = []
+    seen = set()
+    for sid in (site_ids or []):
+        site = by_id.get(sid)
+        if not site:
+            continue
+        url = normalize_url(site["url"])
+        if url not in seen:
+            seen.add(url)
+            urls.append(url)
+    return urls
+
+
 def toggle_site_favorite(site_id, db=None):
     database = db or get_db()
     now = utc_now()
@@ -249,6 +306,10 @@ def delete_site(site_id, db=None):
         conn.execute("DELETE FROM sites WHERE id = ?", (site_id,))
     database.enqueue_sync("sites", site_id, "delete", {"id": site_id})
     sites = load_sites(db=database)
+    ordered_sites = load_sites(db=database, custom_order=True)
+    from .automations import sync_bulk_order_with_sites
+
+    sync_bulk_order_with_sites([s["id"] for s in ordered_sites], remove_missing=True, db=database)
     if db is None:
         _sync_sites_json(sites)
     log.info("Site removido: %s", site_id)

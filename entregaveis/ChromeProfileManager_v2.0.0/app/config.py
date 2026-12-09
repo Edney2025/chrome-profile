@@ -3,11 +3,13 @@
 import base64
 import json
 import os
+import threading
 
 from .logger import get_logger
 from .paths import config_path, default_user_data_dir, detect_chrome_path
 
 log = get_logger("config")
+_CONFIG_LOCK = threading.RLock()
 
 DEFAULTS = {
     "chrome_path": "",
@@ -30,8 +32,14 @@ DEFAULTS = {
     "update_manifest_url": "",
     "auto_update_check": False,
     "minimize_to_tray": False,
+    "start_with_windows": False,
+    "theme": "dark",
+    "extra_user_data_dirs": [],
+    "custom_avatar_max_mb": 5,
     "profile_view_mode": "grid",
     "profile_sort": "favorites",
+    "local_api_enabled": True,
+    "local_api_port": 47832,
 }
 
 
@@ -62,6 +70,7 @@ class Config:
     """Configuracoes do aplicativo, persistidas em config.json."""
 
     def __init__(self, data=None):
+        self._lock = _CONFIG_LOCK
         self.data = dict(DEFAULTS)
         if isinstance(data, dict):
             for key, value in data.items():
@@ -75,14 +84,15 @@ class Config:
     def load(cls):
         path = config_path()
         data = {}
-        if os.path.isfile(path):
-            try:
-                with open(path, "r", encoding="utf-8") as handle:
-                    loaded = json.load(handle)
-                if isinstance(loaded, dict):
-                    data = loaded
-            except (OSError, ValueError) as exc:
-                log.warning("Nao foi possivel ler %s: %s", path, exc)
+        with _CONFIG_LOCK:
+            if os.path.isfile(path):
+                try:
+                    with open(path, "r", encoding="utf-8") as handle:
+                        loaded = json.load(handle)
+                    if isinstance(loaded, dict):
+                        data = loaded
+                except (OSError, ValueError) as exc:
+                    log.warning("Nao foi possivel ler %s: %s", path, exc)
 
         config = cls(data)
         if not config.get("chrome_path"):
@@ -92,7 +102,8 @@ class Config:
         return config
 
     def get(self, key, default=None):
-        return self.data.get(key, DEFAULTS.get(key, default))
+        with self._lock:
+            return self.data.get(key, DEFAULTS.get(key, default))
 
     def set(self, key, value):
         if key == "supabase_anon_key" and is_forbidden_service_role_key(str(value or "")):
@@ -100,7 +111,8 @@ class Config:
                 "Por seguranca, nunca use a chave service_role no aplicativo desktop. "
                 "Informe apenas a chave publica (anon / publishable)."
             )
-        self.data[key] = value
+        with self._lock:
+            self.data[key] = value
 
     def has_supabase_credentials(self):
         return bool(
@@ -110,11 +122,21 @@ class Config:
 
     def save(self):
         path = config_path()
-        try:
-            with open(path, "w", encoding="utf-8") as handle:
-                json.dump(self.data, handle, indent=2, ensure_ascii=False)
-            log.info("Configuracoes salvas em %s", path)
-            return True
-        except OSError as exc:
-            log.error("Falha ao salvar configuracoes: %s", exc)
-            return False
+        tmp_path = f"{path}.tmp"
+        with self._lock:
+            snapshot = dict(self.data)
+            try:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(tmp_path, "w", encoding="utf-8") as handle:
+                    json.dump(snapshot, handle, indent=2, ensure_ascii=False)
+                os.replace(tmp_path, path)
+                log.info("Configuracoes salvas em %s", path)
+                return True
+            except OSError as exc:
+                log.error("Falha ao salvar configuracoes: %s", exc)
+                try:
+                    if os.path.exists(tmp_path):
+                        os.remove(tmp_path)
+                except OSError:
+                    pass
+                return False

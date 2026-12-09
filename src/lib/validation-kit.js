@@ -74,7 +74,7 @@ export const VALIDATION_KIT_FILES = [
     id: "diag_win11_py",
     filename: "01_DIAGNOSTICO_WINDOWS11.py",
     zipPath: "validacao_windows11/01_DIAGNOSTICO_WINDOWS11.py",
-    title: "Script de Diagnóstico Windows 11 (16 verificações)",
+    title: "Script de Diagnóstico Windows 11 (17 verificações)",
     mime: "text/x-python;charset=utf-8",
     content: DIAG_WINDOWS_PY,
   },

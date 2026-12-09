@@ -29,13 +29,17 @@ const PROJECT_FILES = [
   "app/sites.py",
   "app/groups.py",
   "app/launcher.py",
+  "app/local_api.py",
   "app/automations.py",
+  "app/icon_builder.py",
   "app/monitor.py",
   "app/backup.py",
   "app/theme.py",
   "app/ui/__init__.py",
   "app/ui/widgets.py",
   "app/ui/workers.py",
+  "app/ui/dashboard_page.py",
+  "app/ui/bulk_launch_page.py",
   "app/ui/home_page.py",
   "app/ui/sites_page.py",
   "app/ui/groups_page.py",
@@ -178,7 +182,7 @@ echo          [OK] Bibliotecas instaladas.
 
 call :step 7 "Verificando o programa"
 pushd "%SRC%"
-"%VPY%" -c "import PySide6, psutil, app.config, app.database, app.supabase_client, app.sql_generator, app.detector, app.groups, app.launcher, app.automations, app.monitor, app.backup, app.ui.main_window; print('verificacao ok')" >> "%LOG%" 2>&1
+"%VPY%" -c "import PySide6, psutil, app.config, app.database, app.supabase_client, app.sql_generator, app.detector, app.groups, app.launcher, app.local_api, app.automations, app.icon_builder, app.monitor, app.backup, app.ui.bulk_launch_page, app.ui.main_window; print('verificacao ok')" >> "%LOG%" 2>&1
 set "CHECK_RC=%ERRORLEVEL%"
 popd
 if not "%CHECK_RC%"=="0" goto :err_imports
@@ -186,7 +190,8 @@ echo          [OK] Tudo verificado.
 
 call :step 8 "Gerando o executavel, isso pode demorar"
 pushd "%SRC%"
-"%VPY%" -m PyInstaller --noconfirm --clean --onefile --windowed --name ChromeProfileManager --hidden-import psutil --hidden-import sqlite3 --collect-submodules app main.py >> "%LOG%" 2>&1
+"%VPY%" -c "from app.icon_builder import ensure_app_icon; ensure_app_icon('assets\\icon.ico')" >> "%LOG%" 2>&1
+"%VPY%" -m PyInstaller --noconfirm --clean --onefile --windowed --icon assets\icon.ico --add-data "assets;assets" --name ChromeProfileManager --hidden-import psutil --hidden-import sqlite3 --collect-submodules app main.py >> "%LOG%" 2>&1
 set "BUILD_RC=%ERRORLEVEL%"
 popd
 if not exist "%SRC%\dist\ChromeProfileManager.exe" goto :err_build

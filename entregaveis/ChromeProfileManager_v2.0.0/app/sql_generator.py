@@ -92,6 +92,10 @@ SCHEMA_TABLES = [
             ("nickname", "text", "NOT NULL DEFAULT ''"),
             ("account_hint", "text", "NOT NULL DEFAULT ''"),
             ("avatar_name", "text", "NOT NULL DEFAULT ''"),
+            ("custom_icon", "text", "NOT NULL DEFAULT ''"),
+            ("custom_image_path", "text", "NOT NULL DEFAULT ''"),
+            ("card_color", "text", "NOT NULL DEFAULT ''"),
+            ("is_available", "boolean", "NOT NULL DEFAULT true"),
             ("is_favorite", "boolean", "NOT NULL DEFAULT false"),
             ("default_site_id", "text", "NULL"),
             ("last_seen_at", "timestamptz", "NULL"),
@@ -341,6 +345,12 @@ def generate_complete_sql():
         lines.append(",\n".join(body_items))
         lines.append(");")
         lines.append("")
+
+    lines.append("ALTER TABLE public.chrome_profiles ADD COLUMN IF NOT EXISTS custom_icon text NOT NULL DEFAULT '';")
+    lines.append("ALTER TABLE public.chrome_profiles ADD COLUMN IF NOT EXISTS custom_image_path text NOT NULL DEFAULT '';")
+    lines.append("ALTER TABLE public.chrome_profiles ADD COLUMN IF NOT EXISTS card_color text NOT NULL DEFAULT '';")
+    lines.append("ALTER TABLE public.chrome_profiles ADD COLUMN IF NOT EXISTS is_available boolean NOT NULL DEFAULT true;")
+    lines.append("")
 
     # 3. Relacionamentos
     lines.append("-- ----------------------------------------------------------------------------")

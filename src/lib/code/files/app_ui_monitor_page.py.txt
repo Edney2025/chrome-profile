@@ -1,20 +1,23 @@
-"""Tela de monitoramento em tempo real: RAM, CPU, janelas do Chrome, alertas e perfis ocupados."""
+"""Tela de monitoramento em tempo real: RAM, CPU, consumo por processo Chrome e alertas."""
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
 from ..database import get_db
 from ..detector import ProfileError, detect_profiles
-from ..monitor import system_metrics
+from ..monitor import chrome_process_details, system_metrics
 from .widgets import StatCard
 
 
@@ -40,7 +43,9 @@ class MonitorPage(QWidget):
         titles = QVBoxLayout()
         title = QLabel("Monitoramento e Seguranca")
         title.setObjectName("PageTitle")
-        subtitle = QLabel("Uso de RAM, CPU, janelas gerenciadas vs externas, alertas e perfis ocupados")
+        subtitle = QLabel(
+            "Uso real de RAM, CPU, processos individuais do Chrome, janelas gerenciadas vs externas e locks"
+        )
         subtitle.setObjectName("PageSubtitle")
         titles.addWidget(title)
         titles.addWidget(subtitle)
@@ -90,17 +95,32 @@ class MonitorPage(QWidget):
         bl.addWidget(self.win_detail)
         root.addWidget(bars)
 
+        proc_lbl = QLabel("Consumo individual dos processos Chrome ativos")
+        proc_lbl.setObjectName("SectionTitle")
+        root.addWidget(proc_lbl)
+
+        self.proc_table = QTableWidget(0, 6)
+        self.proc_table.setHorizontalHeaderLabels(
+            ["PID", "Perfil", "Funcao", "Origem", "RAM (MB)", "CPU (%)"]
+        )
+        self.proc_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.proc_table.verticalHeader().setVisible(False)
+        self.proc_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.proc_table.setMinimumHeight(180)
+        root.addWidget(self.proc_table, 1)
+
         lbl = QLabel("Perfis ocupados / bloqueados detectados")
         lbl.setObjectName("SectionTitle")
         root.addWidget(lbl)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        scroll.setMaximumHeight(160)
         container = QWidget()
         self.busy_layout = QVBoxLayout(container)
         self.busy_layout.setSpacing(6)
         scroll.setWidget(container)
-        root.addWidget(scroll, 1)
+        root.addWidget(scroll)
 
     def refresh(self):
         m = system_metrics(
@@ -136,6 +156,20 @@ class MonitorPage(QWidget):
             self.alert_banner.setStyleSheet(
                 "background-color: #102A1E; border: 1px solid #1F6B45; color: #4ADE80; padding: 12px; border-radius: 10px; font-weight: 600;"
             )
+
+        procs = chrome_process_details(self.launcher, limit=50)
+        self.proc_table.setRowCount(len(procs))
+        for r_idx, p in enumerate(procs):
+            vals = [
+                str(p["pid"]),
+                p["profile_dir"],
+                p["role"],
+                "Gerenciado" if p["managed"] else "Externo",
+                f"{p['ram_mb']:.1f}",
+                f"{p['cpu_percent']:.1f}",
+            ]
+            for c_idx, val in enumerate(vals):
+                self.proc_table.setItem(r_idx, c_idx, QTableWidgetItem(val))
 
         while self.busy_layout.count():
             w = self.busy_layout.takeAt(0).widget()

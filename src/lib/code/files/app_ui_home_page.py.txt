@@ -1,10 +1,16 @@
-"""Tela inicial: perfis, filtros, favoritos, grupos, conjuntos de sites e acoes."""
+"""Tela de perfis: deteccao automatica, personalizacao de cartoes, favoritos, grupos, conjuntos e acoes."""
+
+import os
+import shutil
+import uuid
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QFileDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -21,11 +27,12 @@ from PySide6.QtWidgets import (
 
 from ..automations import get_last_operation, save_last_operation, save_routine
 from ..database import get_db
-from ..detector import ProfileError, detect_profiles
-from ..groups import list_groups
+from ..detector import ProfileError, validate_avatar_image
+from ..groups import list_groups, set_group_members
 from ..launcher import LauncherError
 from ..logger import get_logger
 from ..monitor import system_metrics
+from ..paths import custom_avatars_dir, detect_chrome_path
 from ..sites import (
     list_categories,
     list_site_sets,
@@ -33,33 +40,95 @@ from ..sites import (
     load_sites,
     save_last_site_selection,
 )
-from .widgets import ProfileCard, SiteChip, StatCard, Toast
-from .workers import CloseProfilesWorker, OpenProfilesWorker
+from .widgets import (
+    CARD_COLORS,
+    PRESET_AVATARS,
+    PROFILE_ICONS,
+    ProfileCard,
+    SiteChip,
+    StatCard,
+    Toast,
+)
+from .workers import CloseProfilesWorker, OpenProfilesWorker, ProfileDetectWorker
 
 log = get_logger("home")
 
 STATUS_TEXT = {
     "opened": "aberto",
     "already_open": "ja estava aberto",
+    "locked": "bloqueado (lockfile)",
     "failed": "falhou",
     "cancelled": "cancelado",
 }
 
 
 class EditProfileDialog(QDialog):
-    def __init__(self, profile, sites, parent=None):
+    def __init__(self, profile, sites, groups, parent=None):
         super().__init__(parent)
-        self.setWindowTitle(f"Personalizar {profile.directory}")
-        self.resize(420, 210)
+        self.profile = profile
+        self.setWindowTitle(f"Personalizar perfil — {profile.directory}")
+        self.resize(520, 520)
+        self.selected_image_path = profile.custom_image_path or ""
+        self.selected_color = profile.card_color or ""
+        self.reset_requested = False
+
         layout = QVBoxLayout(self)
         layout.setSpacing(10)
 
-        layout.addWidget(QLabel(f"Perfil: {profile.name} ({profile.directory})"))
+        info_lbl = QLabel(
+            f"Nome original no Chrome: {profile.name}  ·  Diretorio: {profile.directory}"
+        )
+        info_lbl.setObjectName("Muted")
+        info_lbl.setWordWrap(True)
+        layout.addWidget(info_lbl)
+
+        layout.addWidget(QLabel("Apelido personalizado (nao altera o Chrome):"))
         self.nick_input = QLineEdit(profile.nickname or "")
-        self.nick_input.setPlaceholderText("Apelido personalizado (nao altera o Chrome)")
-        layout.addWidget(QLabel("Apelido:"))
+        self.nick_input.setPlaceholderText("Ex: Conta Principal, Loja 01, Campanha Ads...")
         layout.addWidget(self.nick_input)
 
+        # Icone ou avatar predefinido
+        layout.addWidget(QLabel("Icone ou avatar predefinido do cartao:"))
+        self.icon_combo = QComboBox()
+        for sym, desc in PROFILE_ICONS:
+            label = f"{sym}  {desc}" if sym else desc
+            self.icon_combo.addItem(label, sym)
+        for sym, desc in PRESET_AVATARS:
+            self.icon_combo.addItem(f"{sym}  {desc}", sym)
+        icon_idx = self.icon_combo.findData(profile.custom_icon or "")
+        if icon_idx >= 0:
+            self.icon_combo.setCurrentIndex(icon_idx)
+        layout.addWidget(self.icon_combo)
+
+        # Imagem personalizada do computador
+        layout.addWidget(QLabel("Imagem personalizada (copiada apenas para a pasta do gerenciador):"))
+        img_row = QHBoxLayout()
+        self.image_label = QLabel(
+            os.path.basename(self.selected_image_path) if self.selected_image_path else "Nenhuma imagem enviada"
+        )
+        self.image_label.setObjectName("Muted")
+        btn_pick_img = QPushButton("Escolher imagem do computador...")
+        btn_pick_img.clicked.connect(self._pick_image)
+        btn_clear_img = QPushButton("Remover imagem")
+        btn_clear_img.setObjectName("GhostButton")
+        btn_clear_img.clicked.connect(self._clear_image)
+        img_row.addWidget(self.image_label, 1)
+        img_row.addWidget(btn_pick_img)
+        img_row.addWidget(btn_clear_img)
+        layout.addLayout(img_row)
+
+        # Cor do cartao
+        layout.addWidget(QLabel("Cor de destaque do cartao:"))
+        self.color_combo = QComboBox()
+        for hex_val, name in CARD_COLORS:
+            self.color_combo.addItem(f"{name} ({hex_val or 'Padrao'})", hex_val)
+        c_idx = self.color_combo.findData(profile.card_color or "")
+        if c_idx >= 0:
+            self.color_combo.setCurrentIndex(c_idx)
+        layout.addWidget(self.color_combo)
+
+        # Site padrao
+        layout.addWidget(QLabel("Site padrao deste perfil:"))
         self.site_combo = QComboBox()
         self.site_combo.addItem("Usar selecao geral de sites", "")
         for s in sites:
@@ -67,19 +136,88 @@ class EditProfileDialog(QDialog):
         idx = self.site_combo.findData(profile.default_site_id or "")
         if idx >= 0:
             self.site_combo.setCurrentIndex(idx)
-        layout.addWidget(QLabel("Site padrao deste perfil:"))
         layout.addWidget(self.site_combo)
+
+        # Grupos
+        layout.addWidget(QLabel("Grupos deste perfil:"))
+        self.group_checks = []
+        if not groups:
+            no_grp = QLabel("Nenhum grupo criado ainda. Crie grupos na aba Grupos.")
+            no_grp.setObjectName("Muted")
+            layout.addWidget(no_grp)
+        else:
+            grp_scroll = QScrollArea()
+            grp_scroll.setWidgetResizable(True)
+            grp_scroll.setMaximumHeight(95)
+            grp_box = QWidget()
+            gl = QGridLayout(grp_box)
+            gl.setContentsMargins(0, 0, 0, 0)
+            current_groups = set(profile.groups or [])
+            for idx_g, grp in enumerate(groups):
+                cb = QCheckBox(grp["name"])
+                cb.setChecked(grp["name"] in current_groups)
+                cb.setProperty("group", grp)
+                gl.addWidget(cb, idx_g // 2, idx_g % 2)
+                self.group_checks.append(cb)
+            grp_scroll.setWidget(grp_box)
+            layout.addWidget(grp_scroll)
+
+        bottom = QHBoxLayout()
+        btn_reset = QPushButton("Restaurar aparencia padrao")
+        btn_reset.setObjectName("GhostButton")
+        btn_reset.clicked.connect(self._on_reset_default)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        bottom.addWidget(btn_reset)
+        bottom.addStretch(1)
+        bottom.addWidget(buttons)
+        layout.addLayout(bottom)
+
+    def _pick_image(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Escolher imagem para o perfil",
+            "",
+            "Imagens suportadas (*.png *.jpg *.jpeg *.webp)",
+        )
+        if not path:
+            return
+        try:
+            self.selected_image_path = _copy_custom_avatar(self.profile.directory, path)
+            self.image_label.setText(os.path.basename(self.selected_image_path))
+        except ProfileError as exc:
+            QMessageBox.warning(self, "Imagem invalida", str(exc))
+
+    def _clear_image(self):
+        self.selected_image_path = ""
+        self.image_label.setText("Nenhuma imagem enviada")
+
+    def _on_reset_default(self):
+        self.reset_requested = True
+        self.accept()
+
+
+def _copy_custom_avatar(directory, src_path, max_mb=5):
+    """Valida e copia imagem escolhida pelo usuario exclusivamente para a pasta de avatares do app."""
+    validate_avatar_image(src_path, max_mb=max_mb)
+    dest_dir = custom_avatars_dir()
+    ext = os.path.splitext(src_path)[1].lower() or ".png"
+    safe_name = "".join(ch if ch.isalnum() else "_" for ch in directory)
+    target = os.path.join(dest_dir, f"{safe_name}_{uuid.uuid4().hex[:8]}{ext}")
+    shutil.copy2(src_path, target)
+    return target
 
 
 class HomePage(QWidget):
     manage_sites_requested = Signal()
     manage_groups_requested = Signal()
     status_updated = Signal()
+    profiles_refreshed = Signal(list)
+    detect_state_changed = Signal(str, str)
+    pick_chrome_requested = Signal()
+    pick_user_data_requested = Signal()
 
     def __init__(self, config, launcher, parent=None):
         super().__init__(parent)
@@ -96,6 +234,7 @@ class HomePage(QWidget):
         if self.view_mode not in ("grid", "list"):
             self.view_mode = "grid"
         self.worker = None
+        self.detect_worker = None
 
         self._build()
         self.reload_sites()
@@ -127,9 +266,11 @@ class HomePage(QWidget):
         header = QHBoxLayout()
         titles = QVBoxLayout()
         titles.setSpacing(2)
-        title = QLabel("Perfis do Chrome")
+        title = QLabel("Perfis do Google Chrome")
         title.setObjectName("PageTitle")
-        subtitle = QLabel("Deteccao automatica, favoritos, apelidos, grupos e controle seguro")
+        subtitle = QLabel(
+            "Deteccao automatica, cartoes personalizaveis, favoritos, grupos e fechamento restrito ao app"
+        )
         subtitle.setObjectName("PageSubtitle")
         titles.addWidget(title)
         titles.addWidget(subtitle)
@@ -154,6 +295,26 @@ class HomePage(QWidget):
         header.addWidget(self.repeat_last_btn)
         header.addWidget(self.refresh_button)
         root.addLayout(header)
+
+        # Banner de caminho do Chrome ausente
+        self.missing_banner = QFrame()
+        self.missing_banner.setObjectName("WarningBanner")
+        mb = QHBoxLayout(self.missing_banner)
+        mb.setContentsMargins(14, 10, 14, 10)
+        self.missing_banner_lbl = QLabel(
+            "Google Chrome ou pasta User Data nao encontrados. Selecione os caminhos manualmente."
+        )
+        self.missing_banner_lbl.setWordWrap(True)
+        self.missing_banner_lbl.setStyleSheet("color: #FBBF24; font-weight: 600;")
+        btn_chrome = QPushButton("Selecionar chrome.exe")
+        btn_chrome.clicked.connect(self.pick_chrome_requested.emit)
+        btn_udd = QPushButton("Selecionar User Data")
+        btn_udd.clicked.connect(self.pick_user_data_requested.emit)
+        mb.addWidget(self.missing_banner_lbl, 1)
+        mb.addWidget(btn_chrome)
+        mb.addWidget(btn_udd)
+        self.missing_banner.setVisible(False)
+        root.addWidget(self.missing_banner)
 
         stats = QHBoxLayout()
         stats.setSpacing(10)
@@ -237,7 +398,7 @@ class HomePage(QWidget):
         layout.setContentsMargins(14, 12, 14, 12)
         layout.setSpacing(8)
 
-        self.open_button = QPushButton("ABRIR PERFIS")
+        self.open_button = QPushButton("ABRIR PERFIS SELECIONADOS")
         self.open_button.setObjectName("PrimaryButton")
         self.open_button.setMinimumHeight(38)
         self.open_button.setCursor(Qt.PointingHandCursor)
@@ -357,6 +518,9 @@ class HomePage(QWidget):
         if idx >= 0:
             self.status_filter.setCurrentIndex(idx)
 
+    def set_search_text(self, text):
+        self.search.setText(text or "")
+
     def reload_groups_filter(self):
         current = self.group_filter.currentData() or "all"
         self.group_filter.blockSignals(True)
@@ -370,23 +534,63 @@ class HomePage(QWidget):
 
     def refresh_profiles(self):
         self._configure_auto_timer()
-        try:
-            self.profiles = detect_profiles(self.config.get("user_data_dir"), db=self.db)
-        except ProfileError as exc:
-            log.error("Falha na deteccao: %s", exc)
-            self.profiles = []
-            self._render_cards()
-            self.status_label.setText(str(exc))
-            self.toast.show_message(str(exc), "error", 4200)
+        if self.detect_worker is not None and self.detect_worker.isRunning():
             return
+        self.status_label.setText("Detectando perfis do Google Chrome...")
+        self.detect_state_changed.emit("detecting", "Detectando perfis do Google Chrome...")
+        self.refresh_button.setEnabled(False)
 
+        worker = ProfileDetectWorker(
+            self.config.get("user_data_dir"),
+            extra_dirs=self.config.get("extra_user_data_dirs") or [],
+            parent=self,
+        )
+        worker.progress.connect(self._on_detect_progress)
+        worker.profiles_ready.connect(self._on_detect_ready)
+        worker.detection_failed.connect(self._on_detect_failed)
+        self.detect_worker = worker
+        worker.start()
+
+    def _on_detect_progress(self, _cur, _total, msg):
+        self.status_label.setText(msg)
+        self.detect_state_changed.emit("detecting", msg)
+
+    def _on_detect_ready(self, profiles):
+        self.detect_worker = None
+        self.refresh_button.setEnabled(True)
+        chrome_exe = (self.config.get("chrome_path") or "").strip() or detect_chrome_path()
+        chrome_missing = not (chrome_exe and os.path.isfile(chrome_exe))
+        self.profiles = list(profiles)
+        self.launcher.set_profile_user_data_dirs(self.profiles)
+        self.missing_banner.setVisible(chrome_missing)
+        if chrome_missing:
+            self.missing_banner_lbl.setText(
+                "Perfis encontrados, mas chrome.exe nao foi localizado automaticamente. Selecione chrome.exe para abrir perfis."
+            )
         self.reload_groups_filter()
         self._render_cards()
         self.refresh_status()
         self.stat_total.set_value(len(self.profiles))
         self.stat_favs.set_value(len([p for p in self.profiles if p.is_favorite]))
-        self.status_label.setText("%d perfis encontrados" % len(self.profiles))
-        self.toast.show_message("%d perfis encontrados" % len(self.profiles), "success")
+        msg = "%d perfis encontrados" % len(self.profiles)
+        self.status_label.setText(msg)
+        self.detect_state_changed.emit("ready", msg)
+        self.toast.show_message(msg, "success")
+        self.profiles_refreshed.emit(list(self.profiles))
+
+    def _on_detect_failed(self, err_msg):
+        self.detect_worker = None
+        self.refresh_button.setEnabled(True)
+        log.error("Falha na deteccao: %s", err_msg)
+        self.profiles = []
+        self.missing_banner.setVisible(True)
+        self.missing_banner_lbl.setText(err_msg)
+        self._render_cards()
+        self.status_label.setText(err_msg)
+        state = "empty" if "Nenhum perfil" in err_msg else "error"
+        self.detect_state_changed.emit(state, err_msg)
+        self.toast.show_message(err_msg, "error", 4200)
+        self.profiles_refreshed.emit([])
 
     def _render_cards(self):
         for card in self.cards:
@@ -405,10 +609,15 @@ class HomePage(QWidget):
                 card.set_checked(True)
             card.selection_changed.connect(self._on_profile_selection_changed)
             card.open_requested.connect(self.open_single)
+            card.open_with_sites_requested.connect(self.open_single)
             card.close_requested.connect(self.close_single)
             card.restart_requested.connect(self.restart_single)
             card.favorite_toggled.connect(self.toggle_favorite)
             card.edit_profile_requested.connect(self.edit_profile_metadata)
+            card.rename_requested.connect(self.rename_profile_quick)
+            card.change_image_requested.connect(self.change_profile_image_quick)
+            card.add_to_group_requested.connect(self.add_profile_to_group_quick)
+            card.restore_default_requested.connect(self.restore_profile_default)
             self.cards.append(card)
 
         self._apply_filter()
@@ -450,7 +659,6 @@ class HomePage(QWidget):
         self._apply_filter()
 
     def reload_sites(self):
-        # Atualiza combo de categorias preservando selecao
         selected_cat = self.cat_filter.currentData() or "all"
         self.cat_filter.blockSignals(True)
         self.cat_filter.clear()
@@ -461,7 +669,6 @@ class HomePage(QWidget):
         self.cat_filter.setCurrentIndex(cat_idx if cat_idx >= 0 else 0)
         self.cat_filter.blockSignals(False)
 
-        # Atualiza combo de conjuntos
         self.set_combo.clear()
         self.set_combo.addItem("Conjuntos de sites...", None)
         for ss in list_site_sets(self.db):
@@ -636,11 +843,13 @@ class HomePage(QWidget):
         self.progress.setValue(0)
         self.status_label.setText("Abrindo %d perfil(is)..." % len(directories))
 
+        udd_map = {p.directory: p.user_data_dir for p in self.profiles if p.user_data_dir}
         worker = OpenProfilesWorker(
             self.launcher,
             directories,
             urls,
             per_profile_urls=per_profile_urls,
+            user_data_dirs=udd_map,
             mode=self.config.get("open_mode") or "sequential",
             delay_ms=self.config.get("open_delay_ms") or 0,
             max_parallel=self.config.get("max_parallel") or 3,
@@ -735,12 +944,115 @@ class HomePage(QWidget):
         prof = next((p for p in self.profiles if p.directory == directory), None)
         if not prof:
             return
-        dlg = EditProfileDialog(prof, self.sites, self)
-        if dlg.exec() == QDialog.Accepted:
-            self.db.set_profile_nickname(directory, dlg.nick_input.text(), display_name=prof.name)
-            self.db.set_profile_default_site(directory, dlg.site_combo.currentData(), display_name=prof.name)
+        groups = list_groups(self.db)
+        dlg = EditProfileDialog(prof, self.sites, groups, self)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        if dlg.reset_requested:
+            self.db.reset_profile_customization(directory, display_name=prof.name)
             self.refresh_profiles()
-            self.toast.show_message("Perfil atualizado", "success")
+            self.toast.show_message("Aparencia padrao restaurada", "success")
+            return
+
+        self.db.set_profile_customization(
+            directory,
+            nickname=dlg.nick_input.text(),
+            custom_icon=dlg.icon_combo.currentData() or "",
+            custom_image_path=dlg.selected_image_path or "",
+            card_color=dlg.color_combo.currentData() or "",
+            display_name=prof.name,
+        )
+        self.db.set_profile_default_site(directory, dlg.site_combo.currentData(), display_name=prof.name)
+
+        # Atualiza associacao aos grupos
+        for cb in dlg.group_checks:
+            grp = cb.property("group")
+            members = list(grp.get("member_directories") or [])
+            lower_members = {m.lower() for m in members}
+            if cb.isChecked() and directory.lower() not in lower_members:
+                members.append(directory)
+                set_group_members(grp["id"], members, db=self.db)
+            elif not cb.isChecked() and directory.lower() in lower_members:
+                members = [m for m in members if m.lower() != directory.lower()]
+                set_group_members(grp["id"], members, db=self.db)
+
+        self.refresh_profiles()
+        self.toast.show_message("Personalizacao salva com sucesso", "success")
+
+    def rename_profile_quick(self, directory):
+        prof = next((p for p in self.profiles if p.directory == directory), None)
+        if not prof:
+            return
+        nick, ok = QInputDialog.getText(
+            self,
+            f"Renomear cartao ({directory})",
+            "Novo apelido (deixe vazio para usar o nome do Chrome):",
+            text=prof.nickname or prof.name,
+        )
+        if not ok:
+            return
+        self.db.set_profile_nickname(directory, nick, display_name=prof.name)
+        self.refresh_profiles()
+        self.toast.show_message("Apelido atualizado", "success")
+
+    def change_profile_image_quick(self, directory):
+        prof = next((p for p in self.profiles if p.directory == directory), None)
+        if not prof:
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            f"Escolher imagem para {directory}",
+            "",
+            "Imagens suportadas (*.png *.jpg *.jpeg *.webp)",
+        )
+        if not path:
+            return
+        try:
+            copied = _copy_custom_avatar(
+                directory, path, max_mb=int(self.config.get("custom_avatar_max_mb") or 5)
+            )
+        except ProfileError as exc:
+            self.toast.show_message(str(exc), "error", 4000)
+            return
+        self.db.set_profile_customization(
+            directory,
+            custom_image_path=copied,
+            display_name=prof.name,
+        )
+        self.refresh_profiles()
+        self.toast.show_message("Imagem personalizada aplicada", "success")
+
+    def add_profile_to_group_quick(self, directory):
+        groups = list_groups(self.db)
+        if not groups:
+            self.toast.show_message("Crie um grupo na aba Grupos primeiro", "warning")
+            self.manage_groups_requested.emit()
+            return
+        names = [g["name"] for g in groups]
+        chosen, ok = QInputDialog.getItem(
+            self,
+            f"Adicionar {directory} a um grupo",
+            "Escolha o grupo:",
+            names,
+            0,
+            False,
+        )
+        if not ok or not chosen:
+            return
+        grp = next((g for g in groups if g["name"] == chosen), None)
+        if grp:
+            members = list(grp.get("member_directories") or [])
+            if directory.lower() not in {m.lower() for m in members}:
+                members.append(directory)
+                set_group_members(grp["id"], members, db=self.db)
+            self.refresh_profiles()
+            self.toast.show_message(f"Perfil adicionado ao grupo '{chosen}'", "success")
+
+    def restore_profile_default(self, directory):
+        prof = next((p for p in self.profiles if p.directory == directory), None)
+        self.db.reset_profile_customization(directory, display_name=prof.name if prof else directory)
+        self.refresh_profiles()
+        self.toast.show_message("Aparencia padrao restaurada", "info")
 
     def restart_single(self, directory):
         urls = self._selected_urls()
@@ -791,7 +1103,8 @@ class HomePage(QWidget):
         count = 0
         for card in self.cards:
             is_open = card.profile.directory.lower() in open_dirs
-            card.set_open(is_open)
+            is_managed = self.launcher.is_managed(card.profile.directory)
+            card.set_open(is_open, is_managed=is_managed)
             if is_open:
                 count += 1
         self.stat_open.set_value(count)

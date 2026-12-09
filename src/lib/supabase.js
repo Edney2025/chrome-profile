@@ -171,3 +171,33 @@ export async function verifySupabaseDatabase(url, anonKey) {
       : `Faltam ${missing.length} tabela(s): ${missing.join(", ")}. Gere e execute o SQL no Supabase.`,
   };
 }
+
+export async function fetchSupabaseRows(url, anonKey, table, limit = 500) {
+  const { data } = await supabaseFetch(url, anonKey, `/rest/v1/${table}?select=*&limit=${limit}`);
+  return Array.isArray(data) ? data : [];
+}
+
+export async function upsertSupabaseRows(url, anonKey, table, rows, onConflict = "id") {
+  if (!Array.isArray(rows) || rows.length === 0) return [];
+  const { data } = await supabaseFetch(
+    url,
+    anonKey,
+    `/rest/v1/${table}?on_conflict=${encodeURIComponent(onConflict)}`,
+    {
+      method: "POST",
+      headers: {
+        Prefer: "resolution=merge-duplicates,return=representation",
+      },
+      body: JSON.stringify(rows),
+    }
+  );
+  return Array.isArray(data) ? data : [];
+}
+
+export async function deleteSupabaseRow(url, anonKey, table, id) {
+  await supabaseFetch(url, anonKey, `/rest/v1/${table}?id=eq.${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+  return true;
+}
+

@@ -100,6 +100,10 @@ CREATE TABLE IF NOT EXISTS public.chrome_profiles (
     nickname text NOT NULL DEFAULT '',
     account_hint text NOT NULL DEFAULT '',
     avatar_name text NOT NULL DEFAULT '',
+    custom_icon text NOT NULL DEFAULT '',
+    custom_image_path text NOT NULL DEFAULT '',
+    card_color text NOT NULL DEFAULT '',
+    is_available boolean NOT NULL DEFAULT true,
     is_favorite boolean NOT NULL DEFAULT false,
     default_site_id text NULL,
     last_seen_at timestamptz NULL,
@@ -216,6 +220,11 @@ CREATE TABLE IF NOT EXISTS public.app_versions (
     sha256_checksum text NOT NULL DEFAULT '',
     applied_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE public.chrome_profiles ADD COLUMN IF NOT EXISTS custom_icon text NOT NULL DEFAULT '';
+ALTER TABLE public.chrome_profiles ADD COLUMN IF NOT EXISTS custom_image_path text NOT NULL DEFAULT '';
+ALTER TABLE public.chrome_profiles ADD COLUMN IF NOT EXISTS card_color text NOT NULL DEFAULT '';
+ALTER TABLE public.chrome_profiles ADD COLUMN IF NOT EXISTS is_available boolean NOT NULL DEFAULT true;
 
 -- ----------------------------------------------------------------------------
 -- 3. RELACIONAMENTOS (CHAVES ESTRANGEIRAS)

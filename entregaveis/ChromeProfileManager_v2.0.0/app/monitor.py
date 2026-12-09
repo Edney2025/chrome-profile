@@ -1,4 +1,4 @@
-"""Monitoramento de RAM, CPU, janelas do Chrome e alertas de memoria insuficiente."""
+"""Monitoramento de RAM, CPU, janelas do Chrome, detalhes por processo e alertas."""
 
 try:
     import psutil
@@ -6,6 +6,64 @@ except ImportError:
     psutil = None
 
 from .launcher import CHROME_NAMES
+
+
+def _extract_profile_dir_from_cmdline(cmdline):
+    if not cmdline:
+        return "(padrao)"
+    for i, arg in enumerate(cmdline):
+        if arg.startswith("--profile-directory="):
+            return arg.split("=", 1)[1].strip('"') or "Default"
+        if arg == "--profile-directory" and i + 1 < len(cmdline):
+            return cmdline[i + 1].strip('"') or "Default"
+    return "(principal)"
+
+
+def _extract_process_role(cmdline):
+    if not cmdline:
+        return "chrome"
+    for arg in cmdline:
+        if arg.startswith("--type="):
+            return arg.split("=", 1)[1]
+    return "navegador"
+
+
+def chrome_process_details(launcher=None, limit=80):
+    """Retorna consumo individual de RAM e CPU por processo Chrome ativo."""
+    if psutil is None:
+        return []
+
+    managed_dirs = set()
+    if launcher is not None and getattr(launcher, "launched", None):
+        managed_dirs = {k.lower() for k in launcher.launched.keys()}
+
+    details = []
+    for proc in psutil.process_iter(["pid", "name", "cmdline", "memory_info", "cpu_percent"]):
+        try:
+            pname = (proc.info.get("name") or "").lower()
+            if pname not in CHROME_NAMES:
+                continue
+            cmd = proc.info.get("cmdline") or []
+            profile_dir = _extract_profile_dir_from_cmdline(cmd)
+            mem = proc.info.get("memory_info")
+            rss_mb = round((mem.rss / (1024 * 1024)), 1) if mem else 0.0
+            cpu = round(float(proc.info.get("cpu_percent") or 0.0), 1)
+            details.append(
+                {
+                    "pid": proc.info.get("pid"),
+                    "name": proc.info.get("name") or "chrome.exe",
+                    "profile_dir": profile_dir,
+                    "role": _extract_process_role(cmd),
+                    "managed": profile_dir.lower() in managed_dirs,
+                    "ram_mb": rss_mb,
+                    "cpu_percent": cpu,
+                }
+            )
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+
+    details.sort(key=lambda item: item["ram_mb"], reverse=True)
+    return details[:limit]
 
 
 def system_metrics(launcher=None, ram_alert_mb=4096, cpu_alert_percent=85):

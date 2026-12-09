@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..automations import configure_windows_autostart
 from ..backup import check_for_updates, create_backup_zip, restore_backup_zip, safe_uninstall_summary
 from ..config import ConfigSecurityError
 from ..database import get_db
@@ -29,6 +30,7 @@ from ..logger import get_logger
 from ..paths import default_user_data_dir, detect_chrome_path
 from ..sql_generator import generate_complete_sql, save_sql_file
 from ..supabase_client import SupabaseClient
+from ..theme import apply_theme
 from .widgets import Toast
 from .workers import SupabaseTaskWorker
 
@@ -49,9 +51,10 @@ class SettingsPage(QWidget):
     settings_saved = Signal()
     supabase_status_changed = Signal(bool, str)
 
-    def __init__(self, config, parent=None):
+    def __init__(self, config, local_api_info=None, parent=None):
         super().__init__(parent)
         self.config = config
+        self.local_api_info = dict(local_api_info or {})
         self.db = get_db()
         self.task_worker = None
         self._build()
@@ -121,6 +124,19 @@ class SettingsPage(QWidget):
         data_row.addWidget(data_browse)
         data_row.addWidget(data_auto)
         pl.addLayout(data_row)
+
+        extra_row = QHBoxLayout()
+        self.extra_dirs_input = QLineEdit()
+        self.extra_dirs_input.setPlaceholderText(
+            "Pastas User Data extras separadas por ';' (opcional: outro disco ou Chrome Beta)"
+        )
+        btn_add_extra = QPushButton("Adicionar pasta")
+        btn_add_extra.setObjectName("GhostButton")
+        btn_add_extra.clicked.connect(self.pick_extra_user_data)
+        extra_row.addWidget(QLabel("Pastas extras:"))
+        extra_row.addWidget(self.extra_dirs_input, 1)
+        extra_row.addWidget(btn_add_extra)
+        pl.addLayout(extra_row)
         layout.addWidget(paths_card)
 
         # Comportamento
@@ -129,21 +145,28 @@ class SettingsPage(QWidget):
         bl = QVBoxLayout(beh_card)
         bl.setContentsMargins(14, 12, 14, 12)
         bl.setSpacing(8)
-        bl.addWidget(QLabel("Comportamento de Abertura e Alertas"))
+        bl.addWidget(QLabel("Comportamento, Tema e Inicializacao"))
 
         self.auto_detect = QCheckBox("Detectar perfis automaticamente ao abrir o programa")
         self.auto_launch_groups = QCheckBox("Abrir grupos marcados com auto-inicio ao iniciar o programa")
         self.minimize_to_tray = QCheckBox("Minimizar para a bandeja do sistema (System Tray) ao fechar a janela")
+        self.start_with_windows = QCheckBox("Iniciar Chrome Profile Manager automaticamente com o Windows")
         bl.addWidget(self.auto_detect)
         bl.addWidget(self.auto_launch_groups)
         bl.addWidget(self.minimize_to_tray)
+        bl.addWidget(self.start_with_windows)
 
         mode_row = QHBoxLayout()
         self.mode_combo = QComboBox()
         self.mode_combo.addItem("Sequencial (um por vez)", "sequential")
         self.mode_combo.addItem("Paralelo (varios ao mesmo tempo)", "parallel")
+        self.theme_combo = QComboBox()
+        self.theme_combo.addItem("Escuro Grafite (Padrao)", "dark")
+        self.theme_combo.addItem("Claro Profissional", "light")
         mode_row.addWidget(QLabel("Modo de abertura:"))
         mode_row.addWidget(self.mode_combo, 1)
+        mode_row.addWidget(QLabel("Tema:"))
+        mode_row.addWidget(self.theme_combo)
         bl.addLayout(mode_row)
 
         delay_row = QHBoxLayout()
@@ -152,7 +175,7 @@ class SettingsPage(QWidget):
         self.delay_spin.setSingleStep(100)
         self.delay_spin.setSuffix(" ms")
         self.parallel_spin = QSpinBox()
-        self.parallel_spin.setRange(1, 10)
+        self.parallel_spin.setRange(1, 20)
         self.refresh_spin = QSpinBox()
         self.refresh_spin.setRange(0, 300)
         self.refresh_spin.setSuffix(" s")
@@ -178,6 +201,34 @@ class SettingsPage(QWidget):
         alert_row.addWidget(self.cpu_alert_spin)
         bl.addLayout(alert_row)
         layout.addWidget(beh_card)
+
+        # Ponte Localhost (127.0.0.1) para controle offline do Chrome via Portal Web
+        api_card = QFrame()
+        api_card.setObjectName("Card")
+        al = QVBoxLayout(api_card)
+        al.setContentsMargins(14, 12, 14, 12)
+        al.setSpacing(8)
+        al.addWidget(QLabel("Integracao Localhost (127.0.0.1) — Portal Web <-> Chrome Real"))
+
+        self.local_api_enabled = QCheckBox("Ativar servidor HTTP local autenticado em 127.0.0.1 para abrir perfis pelo portal localhost")
+        al.addWidget(self.local_api_enabled)
+
+        api_row = QHBoxLayout()
+        self.local_api_url_lbl = QLineEdit()
+        self.local_api_url_lbl.setReadOnly(True)
+        self.local_api_token_input = QLineEdit()
+        self.local_api_token_input.setReadOnly(True)
+        self.local_api_token_input.setEchoMode(QLineEdit.Password)
+        btn_copy_token = QPushButton("Copiar token de pareamento")
+        btn_copy_token.setObjectName("GhostButton")
+        btn_copy_token.clicked.connect(self._copy_local_api_token)
+        api_row.addWidget(QLabel("Endpoint:"))
+        api_row.addWidget(self.local_api_url_lbl, 1)
+        api_row.addWidget(QLabel("Token:"))
+        api_row.addWidget(self.local_api_token_input, 1)
+        api_row.addWidget(btn_copy_token)
+        al.addLayout(api_row)
+        layout.addWidget(api_card)
 
         save_row = QHBoxLayout()
         save_row.addStretch(1)
@@ -355,22 +406,45 @@ class SettingsPage(QWidget):
     def load_values(self):
         self.chrome_input.setText(self.config.get("chrome_path") or "")
         self.data_input.setText(self.config.get("user_data_dir") or "")
+        extras = self.config.get("extra_user_data_dirs") or []
+        self.extra_dirs_input.setText("; ".join(extras))
         self.auto_detect.setChecked(bool(self.config.get("auto_detect")))
         self.auto_launch_groups.setChecked(bool(self.config.get("auto_launch_groups_on_start")))
         self.minimize_to_tray.setChecked(bool(self.config.get("minimize_to_tray")))
+        self.start_with_windows.setChecked(bool(self.config.get("start_with_windows")))
         index = self.mode_combo.findData(self.config.get("open_mode"))
         self.mode_combo.setCurrentIndex(index if index >= 0 else 0)
+        t_idx = self.theme_combo.findData(self.config.get("theme") or "dark")
+        self.theme_combo.setCurrentIndex(t_idx if t_idx >= 0 else 0)
         self.delay_spin.setValue(int(self.config.get("open_delay_ms") or 0))
         self.parallel_spin.setValue(int(self.config.get("max_parallel") or 3))
         self.refresh_spin.setValue(int(self.config.get("auto_refresh_seconds") or 15))
         self.ram_alert_spin.setValue(int(self.config.get("ram_alert_mb") or 4096))
         self.cpu_alert_spin.setValue(int(self.config.get("cpu_alert_percent") or 85))
+        self.local_api_enabled.setChecked(bool(self.config.get("local_api_enabled", True)))
+        port = self.local_api_info.get("port") or self.config.get("local_api_port") or 47832
+        self.local_api_url_lbl.setText(f"http://127.0.0.1:{port}")
+        self.local_api_token_input.setText(self.local_api_info.get("token") or "(inativo)")
 
         self.supa_url.setText(self.config.get("supabase_url") or "")
         self.supa_key.setText(self.config.get("supabase_anon_key") or "")
         self.supa_auto_sync.setChecked(bool(self.config.get("supabase_auto_sync")))
         if self.config.has_supabase_credentials():
             self.supa_status.setText("Status: Credenciais configuradas. Clique em 'Testar Conexao' ou 'Sincronizar Agora'.")
+
+    def set_local_api_info(self, info):
+        self.local_api_info = dict(info or {})
+        port = self.local_api_info.get("port") or self.config.get("local_api_port") or 47832
+        self.local_api_url_lbl.setText(f"http://127.0.0.1:{port}")
+        self.local_api_token_input.setText(self.local_api_info.get("token") or "(inativo)")
+
+    def _copy_local_api_token(self):
+        token = self.local_api_info.get("token") or ""
+        if not token:
+            self.toast.show_message("Servidor localhost inativo no momento", "warning")
+            return
+        QApplication.clipboard().setText(token)
+        self.toast.show_message("Token de pareamento copiado para a area de transferencia", "success")
 
     def pick_chrome(self):
         path, _ = QFileDialog.getOpenFileName(self, "Selecione o chrome.exe", "", "Executavel (*.exe)")
@@ -381,6 +455,15 @@ class SettingsPage(QWidget):
         path = QFileDialog.getExistingDirectory(self, "Selecione a pasta User Data")
         if path:
             self.data_input.setText(path)
+
+    def pick_extra_user_data(self):
+        path = QFileDialog.getExistingDirectory(self, "Adicionar outra pasta User Data")
+        if not path:
+            return
+        cur = [p.strip() for p in self.extra_dirs_input.text().split(";") if p.strip()]
+        if path not in cur:
+            cur.append(path)
+        self.extra_dirs_input.setText("; ".join(cur))
 
     def auto_chrome(self):
         path = detect_chrome_path()
@@ -396,16 +479,29 @@ class SettingsPage(QWidget):
     def save(self):
         self.config.set("chrome_path", self.chrome_input.text().strip())
         self.config.set("user_data_dir", self.data_input.text().strip())
+        extras = [p.strip() for p in self.extra_dirs_input.text().split(";") if p.strip()]
+        self.config.set("extra_user_data_dirs", extras)
         self.config.set("auto_detect", self.auto_detect.isChecked())
         self.config.set("auto_launch_groups_on_start", self.auto_launch_groups.isChecked())
         self.config.set("minimize_to_tray", self.minimize_to_tray.isChecked())
+        autostart_enabled = self.start_with_windows.isChecked()
+        self.config.set("start_with_windows", autostart_enabled)
+        theme_val = self.theme_combo.currentData() or "dark"
+        self.config.set("theme", theme_val)
         self.config.set("open_mode", self.mode_combo.currentData())
         self.config.set("open_delay_ms", self.delay_spin.value())
         self.config.set("max_parallel", self.parallel_spin.value())
         self.config.set("auto_refresh_seconds", self.refresh_spin.value())
         self.config.set("ram_alert_mb", self.ram_alert_spin.value())
         self.config.set("cpu_alert_percent", self.cpu_alert_spin.value())
+        self.config.set("local_api_enabled", self.local_api_enabled.isChecked())
         self.config.save()
+
+        configure_windows_autostart(autostart_enabled)
+        app = QApplication.instance()
+        if app is not None:
+            apply_theme(app, theme=theme_val)
+
         self.settings_saved.emit()
         self.toast.show_message("Configuracoes salvas", "success")
 

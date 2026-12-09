@@ -8,7 +8,15 @@ import zipfile
 
 from . import __version__
 from .logger import get_logger
-from .paths import app_data_dir, backups_dir, config_path, database_path, local_install_dir, sites_path
+from .paths import (
+    app_data_dir,
+    backups_dir,
+    config_path,
+    custom_avatars_dir,
+    database_path,
+    local_install_dir,
+    sites_path,
+)
 
 log = get_logger("backup")
 
@@ -18,7 +26,7 @@ class BackupError(Exception):
 
 
 def create_backup_zip(destination_zip=None):
-    """Cria um ZIP contendo config.json, sites.json e cpm_local.db (nunca toca no Chrome)."""
+    """Cria um ZIP contendo config.json, sites.json, cpm_local.db e avatares personalizados."""
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     dest = destination_zip or os.path.join(backups_dir(), f"cpm_backup_{stamp}.zip")
     os.makedirs(os.path.dirname(os.path.abspath(dest)), exist_ok=True)
@@ -39,6 +47,14 @@ def create_backup_zip(destination_zip=None):
             if os.path.isfile(filepath):
                 zf.write(filepath, arcname=arcname)
                 manifest["files"].append(arcname)
+        avatars_folder = custom_avatars_dir()
+        if os.path.isdir(avatars_folder):
+            for fname in sorted(os.listdir(avatars_folder)):
+                full = os.path.join(avatars_folder, fname)
+                if os.path.isfile(full):
+                    arcname = f"avatars/{fname}"
+                    zf.write(full, arcname=arcname)
+                    manifest["files"].append(arcname)
         zf.writestr("backup_manifest.json", json.dumps(manifest, indent=2, ensure_ascii=False))
 
     log.info("Backup criado em %s (%d arquivos)", dest, len(manifest["files"]))
@@ -46,7 +62,7 @@ def create_backup_zip(destination_zip=None):
 
 
 def restore_backup_zip(source_zip):
-    """Valida integridade do ZIP de backup e restaura configuracoes e banco local."""
+    """Valida integridade do ZIP de backup e restaura configuracoes, avatares e banco local."""
     if not source_zip or not os.path.isfile(source_zip):
         raise BackupError("Arquivo de backup nao encontrado.")
 
@@ -59,7 +75,6 @@ def restore_backup_zip(source_zip):
             if manifest.get("app") != "Chrome Profile Manager":
                 raise BackupError("Backup nao pertence ao Chrome Profile Manager.")
 
-            # Cria copia de seguranca antes de restaurar
             create_backup_zip(
                 os.path.join(backups_dir(), f"pre_restore_{datetime.now().strftime('%Y%m%d_%H%M%S')}.zip")
             )
@@ -74,6 +89,17 @@ def restore_backup_zip(source_zip):
                 if name in names:
                     os.makedirs(os.path.dirname(dest_path), exist_ok=True)
                     with open(dest_path, "wb") as out:
+                        out.write(zf.read(name))
+                    restored.append(name)
+
+            avatars_dest = custom_avatars_dir()
+            for name in sorted(names):
+                if name.startswith("avatars/") and not name.endswith("/"):
+                    safe_name = os.path.basename(name)
+                    if not safe_name:
+                        continue
+                    os.makedirs(avatars_dest, exist_ok=True)
+                    with open(os.path.join(avatars_dest, safe_name), "wb") as out:
                         out.write(zf.read(name))
                     restored.append(name)
     except zipfile.BadZipFile as exc:

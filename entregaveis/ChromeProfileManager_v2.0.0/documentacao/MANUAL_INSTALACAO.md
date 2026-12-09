@@ -8,7 +8,7 @@
 ## Opcao A — Instalacao Automatica em 1 Clique (Recomendada)
 1. Baixe `01_INSTALAR_CHROME_MANAGER.bat` (direto no portal ou dentro do `ChromeProfileManager_v2.0.0.zip`).
 2. De dois cliques no arquivo `.bat`. Se o Windows SmartScreen exibir aviso, clique em **Mais informacoes -> Executar assim mesmo**.
-3. O instalador verifica Windows 64 bits, extrai os arquivos, instala Python 3.12 (se faltar), cria `.venv`, instala `PySide6` e `psutil`, compila `ChromeProfileManager.exe` com `--collect-submodules app --hidden-import sqlite3` e cria os atalhos na Area de Trabalho e Menu Iniciar.
+3. O instalador verifica Windows 64 bits, extrai os 53 arquivos, instala Python 3.12 (se faltar), cria `.venv`, instala `PySide6` e `psutil`, gera `assets\icon.ico`, compila `ChromeProfileManager.exe` com `--icon assets\icon.ico --add-data "assets;assets" --collect-submodules app --hidden-import sqlite3` e cria os atalhos na Area de Trabalho e Menu Iniciar.
 
 ## Opcao B — Execucao Manual com Python
 1. Extraia o ZIP completo para uma pasta local (ex: `C:\ChromeProfileManager`).

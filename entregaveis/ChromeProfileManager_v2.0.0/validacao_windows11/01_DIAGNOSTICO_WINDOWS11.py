@@ -120,6 +120,7 @@ class DiagnosticRunner:
         self.check_14_ram_cpu_monitor()
         self.check_15_backup_restore_isolated()
         self.check_16_safe_uninstall_isolated()
+        self.check_17_bulk_launch_and_local_api()
 
         self.write_reports()
 
@@ -185,8 +186,8 @@ class DiagnosticRunner:
     def check_04_pyinstaller_build(self):
         nome = "4. Compilacao PyInstaller (ChromeProfileManager.exe)"
         prereq = "Windows 11 + PyInstaller instalado no .venv"
-        cmd = "python -m PyInstaller --noconfirm --clean --onefile --windowed --name ChromeProfileManager --collect-submodules app --hidden-import sqlite3 main.py"
-        esperado = "PyInstaller conclui com codigo 0 e gera dist\\ChromeProfileManager.exe."
+        cmd = "python -m PyInstaller --noconfirm --clean --onefile --windowed --name ChromeProfileManager --icon assets\\icon.ico --add-data assets;assets --collect-submodules app --hidden-import sqlite3 main.py"
+        esperado = "PyInstaller conclui com codigo 0 e gera dist\\ChromeProfileManager.exe com icone nativo."
         if not self.is_windows:
             self.add(nome, prereq, cmd, esperado, "PyInstaller para Windows (.exe) nao executavel neste ambiente Linux.", "Necessario Windows 11", "BLOQUEADO POR AMBIENTE")
             return
@@ -202,9 +203,13 @@ class DiagnosticRunner:
             else:
                 self.add(nome, prereq, cmd, esperado, "Executavel nao encontrado e --allow-build-test nao informado.", "Execute build.bat ou passe --allow-build-test", "NÃO EXECUTADO")
             return
+        from app.icon_builder import ensure_app_icon
+        icon_file = ensure_app_icon(self.src_root / "assets" / "icon.ico")
         res = self._run_cmd([
             sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile", "--windowed",
-            "--name", "ChromeProfileManager", "--hidden-import", "psutil", "--hidden-import", "sqlite3",
+            "--name", "ChromeProfileManager", "--icon", str(icon_file),
+            "--add-data", f"{icon_file.parent};assets",
+            "--hidden-import", "psutil", "--hidden-import", "sqlite3",
             "--collect-submodules", "app", "main.py",
         ], timeout=600)
         exe = self.src_root / "dist" / "ChromeProfileManager.exe"
@@ -232,10 +237,10 @@ class DiagnosticRunner:
             self.add(nome, prereq, cmd, esperado, f"Erro ao executar .exe (rc={res.returncode}).", (res.stderr or res.stdout)[:240], "REPROVADO")
 
     def check_06_pyside6_gui(self):
-        nome = "6. Interface PySide6 (MainWindow, 7 abas, atalhos, bandeja, Grade/Lista)"
+        nome = "6. Interface PySide6 (Dashboard, 12 itens sidebar, Topbar, tray, Grade/Lista)"
         prereq = "PySide6 instalado + suporte a QApplication"
-        cmd = "Instanciar QApplication + MainWindow (offscreen) e validar paginas e widgets"
-        esperado = "MainWindow inicializa sem excecoes e expoe atalhos, tray, sort e view_mode."
+        cmd = "Instanciar QApplication + MainWindow (offscreen) e validar Dashboard, 12 itens e widgets"
+        esperado = "MainWindow inicializa com DashboardPage, 12 itens na sidebar, busca global, atalhos e tray."
         try:
             os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
             from PySide6.QtWidgets import QApplication
@@ -251,6 +256,12 @@ class DiagnosticRunner:
             win = MainWindow(Config())
             checks = {
                 "stack_pages": win.stack.count(),
+                "has_dashboard": hasattr(win, "dashboard_page"),
+                "has_bulk_launch": hasattr(win, "bulk_launch_page"),
+                "dashboard_cards": hasattr(win.dashboard_page, "cards_grid"),
+                "sidebar_items": len(win.nav_group.buttons()),
+                "has_global_search": hasattr(win, "global_search"),
+                "has_theme_toggle": hasattr(win, "btn_theme"),
                 "has_tray_attr": hasattr(win, "tray"),
                 "shortcuts_count": len(getattr(win, "_shortcuts", [])),
                 "view_mode_btn": hasattr(win.home_page, "view_mode_btn"),
@@ -261,14 +272,20 @@ class DiagnosticRunner:
             win.close()
             app_qt.processEvents()
             if (
-                checks["stack_pages"] >= 7
+                checks["stack_pages"] >= 9
+                and checks["has_dashboard"]
+                and checks["has_bulk_launch"]
+                and checks["dashboard_cards"]
+                and checks["sidebar_items"] >= 12
+                and checks["has_global_search"]
+                and checks["has_theme_toggle"]
                 and checks["has_tray_attr"]
                 and checks["shortcuts_count"] >= 4
                 and checks["view_mode_btn"]
                 and checks["sort_combo"]
                 and checks["minimize_to_tray"]
             ):
-                self.add(nome, prereq, cmd, esperado, "MainWindow e todas as paginas instanciadas com sucesso.", json.dumps(checks), "APROVADO")
+                self.add(nome, prereq, cmd, esperado, "MainWindow com Dashboard, Abrir todos os perfis e todas as paginas instanciadas com sucesso.", json.dumps(checks), "APROVADO")
             else:
                 self.add(nome, prereq, cmd, esperado, f"Componentes esperados ausentes: {checks}", json.dumps(checks), "REPROVADO")
         except Exception as exc:
@@ -444,7 +461,13 @@ class DiagnosticRunner:
         try:
             from app.database import LocalDatabase
             from app.sites import add_site
-            from app.automations import save_routine, list_routines, get_routine_execution_plan, delete_routine
+            from app.automations import (
+                build_schtasks_command,
+                delete_routine,
+                get_routine_execution_plan,
+                list_routines,
+                save_routine,
+            )
             with tempfile.TemporaryDirectory() as tmp:
                 tdb = LocalDatabase(os.path.join(tmp, "diag_routines.db"))
                 s1 = add_site("S1", "https://s1.example.com", db=tdb)
@@ -459,9 +482,11 @@ class DiagnosticRunner:
                 plan = get_routine_execution_plan(rout["id"], db=tdb)
                 assert len(plan["per_profile_urls"]["Default"]) == 2
                 assert len(plan["per_profile_urls"]["Profile 1"]) == 1
+                cmd_daily = build_schtasks_command("CPM_Diag", "daily", "09:00", "mon,fri", rout["id"])
+                assert "/SC" in cmd_daily and f'--run-routine {rout["id"]}' in " ".join(cmd_daily)
                 delete_routine(rout["id"], db=tdb)
                 assert len(list_routines(db=tdb)) == 0
-                self.add(nome, prereq, cmd, esperado, "Plano por perfil resolvido e rotina removida sem erros.", f"Rotina {rout['id']}", "APROVADO")
+                self.add(nome, prereq, cmd, esperado, "Plano por perfil e comando schtasks resolvidos e rotina removida sem erros.", f"Rotina {rout['id']}", "APROVADO")
         except Exception as exc:
             self.add(nome, prereq, cmd, esperado, f"Falha em Rotinas: {exc}", traceback.format_exc()[-300:], "REPROVADO")
 
@@ -534,44 +559,54 @@ class DiagnosticRunner:
             with tempfile.TemporaryDirectory() as tmp:
                 orig_app_dir = paths.app_data_dir
                 orig_backups = paths.backups_dir
+                orig_avatars = paths.custom_avatars_dir
                 orig_cfg = paths.config_path
                 orig_sites = paths.sites_path
                 orig_db = paths.database_path
                 try:
                     tdir = Path(tmp) / "appdata"
                     bdir = tdir / "backups"
+                    adir = tdir / "avatars"
                     tdir.mkdir(parents=True, exist_ok=True)
                     bdir.mkdir(parents=True, exist_ok=True)
+                    adir.mkdir(parents=True, exist_ok=True)
                     paths.app_data_dir = lambda: str(tdir)
                     paths.backups_dir = lambda: str(bdir)
+                    paths.custom_avatars_dir = lambda: str(adir)
                     paths.config_path = lambda: str(tdir / "config.json")
                     paths.sites_path = lambda: str(tdir / "sites.json")
                     paths.database_path = lambda: str(tdir / "cpm_local.db")
                     backup_mod.app_data_dir = paths.app_data_dir
                     backup_mod.backups_dir = paths.backups_dir
+                    backup_mod.custom_avatars_dir = paths.custom_avatars_dir
                     backup_mod.config_path = paths.config_path
                     backup_mod.sites_path = paths.sites_path
                     backup_mod.database_path = paths.database_path
 
                     Path(paths.config_path()).write_text('{"open_mode":"sequential"}', encoding="utf-8")
+                    (adir / "default_avatar.png").write_bytes(b"PNGDATA_TEST")
                     tdb = LocalDatabase(paths.database_path())
                     s = add_site("Backup Site", "https://backup.example.com", db=tdb)
                     count_before = len(load_sites(db=tdb))
                     zpath, manifest = backup_mod.create_backup_zip()
                     delete_site(s["id"], db=tdb)
+                    (adir / "default_avatar.png").unlink()
                     assert len(load_sites(db=tdb)) == count_before - 1
                     restored = backup_mod.restore_backup_zip(zpath)
                     tdb2 = LocalDatabase(paths.database_path())
                     assert len(load_sites(db=tdb2)) == count_before
-                    self.add(nome, prereq, cmd, esperado, f"Backup criado e restaurado ({len(restored)} arquivos).", f"ZIP={os.path.basename(zpath)} | manifest={len(manifest['files'])}", "APROVADO")
+                    assert (adir / "default_avatar.png").read_bytes() == b"PNGDATA_TEST"
+                    self.add(nome, prereq, cmd, esperado, f"Backup criado e restaurado ({len(restored)} arquivos incluindo avatars).", f"ZIP={os.path.basename(zpath)} | manifest={len(manifest['files'])}", "APROVADO")
                 finally:
                     paths.app_data_dir = orig_app_dir
                     paths.backups_dir = orig_backups
+                    paths.custom_avatars_dir = orig_avatars
                     paths.config_path = orig_cfg
                     paths.sites_path = orig_sites
                     paths.database_path = orig_db
                     backup_mod.app_data_dir = orig_app_dir
                     backup_mod.backups_dir = orig_backups
+                    backup_mod.custom_avatars_dir = orig_avatars
                     backup_mod.config_path = orig_cfg
                     backup_mod.sites_path = orig_sites
                     backup_mod.database_path = orig_db
@@ -617,6 +652,94 @@ class DiagnosticRunner:
                     backup_mod.app_data_dir = orig_app
         except Exception as exc:
             self.add(nome, prereq, cmd, esperado, f"Falha na desinstalacao segura: {exc}", traceback.format_exc()[-300:], "REPROVADO")
+
+    def check_17_bulk_launch_and_local_api(self):
+        nome = "17. Abertura em massa (Global/Personalizado) e API localhost offline"
+        prereq = "Python + sqlite3 (app.automations, app.sites, app.local_api)"
+        cmd = "calculate_bulk_launch_plan(global & custom) + LocalApiServer auth/health"
+        esperado = "Calcula 20x5=100 (Global) e listas por perfil (Personalizado), persiste ordem e bloqueia acesso sem Bearer token."
+        try:
+            import urllib.error
+            import urllib.request
+            from app.automations import (
+                BULK_MODE_CUSTOM,
+                BULK_MODE_GLOBAL,
+                calculate_bulk_launch_plan,
+                load_bulk_launch_config,
+                save_bulk_launch_config,
+            )
+            from app.config import Config
+            from app.database import LocalDatabase
+            from app.launcher import Launcher
+            from app.local_api import LocalApiServer, LocalBackendController
+            from app.sites import add_site, load_sites, reorder_sites
+
+            with tempfile.TemporaryDirectory() as tmp:
+                tdb = LocalDatabase(os.path.join(tmp, "diag_bulk.db"))
+                site_ids = [add_site(f"S{i}", f"https://s{i}.example.com", db=tdb)["id"] for i in range(5)]
+                reorder_sites(list(reversed(site_ids)), db=tdb)
+                reordered = [s["id"] for s in load_sites(db=tdb, custom_order=True) if s["id"] in site_ids]
+                assert reordered == list(reversed(site_ids))
+
+                profs = [f"Profile {i}" for i in range(1, 21)]
+                plan_global = calculate_bulk_launch_plan(
+                    selected_profiles=profs,
+                    mode=BULK_MODE_GLOBAL,
+                    global_site_ids=reordered,
+                    db=tdb,
+                )
+                assert plan_global["selected_profiles_count"] == 20
+                assert plan_global["total_tabs_planned"] == 100
+
+                per_map = {d: reordered[: (idx % 5) + 1] for idx, d in enumerate(profs)}
+                save_bulk_launch_config(
+                    {
+                        "selected_profiles": profs,
+                        "mode": BULK_MODE_CUSTOM,
+                        "global_site_ids": reordered,
+                        "per_profile_site_ids": per_map,
+                        "max_parallel": 3,
+                    },
+                    db=tdb,
+                )
+                reloaded = load_bulk_launch_config(db=tdb)
+                assert reloaded["mode"] == BULK_MODE_CUSTOM
+                plan_custom = calculate_bulk_launch_plan(
+                    selected_profiles=profs,
+                    mode=BULK_MODE_CUSTOM,
+                    global_site_ids=reordered,
+                    per_profile_site_ids=per_map,
+                    db=tdb,
+                )
+                assert plan_custom["total_tabs_planned"] == 60
+
+                cfg = Config({"user_data_dir": tmp})
+                ctrl = LocalBackendController(cfg, launcher=Launcher(cfg, db=tdb), db=tdb, token="diag-token")
+                srv = LocalApiServer(ctrl, host="127.0.0.1", port=0)
+                port = srv.start()
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=5) as resp:
+                        assert resp.status == 200
+                    unauth_code = 0
+                    try:
+                        urllib.request.urlopen(f"http://127.0.0.1:{port}/api/state", timeout=5)
+                    except urllib.error.HTTPError as err:
+                        unauth_code = err.code
+                    assert unauth_code == 401
+                finally:
+                    srv.stop()
+
+                self.add(
+                    nome,
+                    prereq,
+                    cmd,
+                    esperado,
+                    "Plano 20x5=100 (Global), 20 perfis personalizados=60 abas, reordenacao e seguranca Bearer 401 validados.",
+                    f"global_tabs={plan_global['total_tabs_planned']} custom_tabs={plan_custom['total_tabs_planned']}",
+                    "APROVADO",
+                )
+        except Exception as exc:
+            self.add(nome, prereq, cmd, esperado, f"Falha na validacao de abertura em massa/API local: {exc}", traceback.format_exc()[-300:], "REPROVADO")
 
     def write_reports(self):
         counts = {s: sum(1 for r in self.results if r["status"] == s) for s in ALLOWED_STATUSES}

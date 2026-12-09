@@ -93,6 +93,10 @@ class LocalDatabase:
                     nickname TEXT NOT NULL DEFAULT '',
                     account_hint TEXT NOT NULL DEFAULT '',
                     avatar_name TEXT NOT NULL DEFAULT '',
+                    custom_icon TEXT NOT NULL DEFAULT '',
+                    custom_image_path TEXT NOT NULL DEFAULT '',
+                    card_color TEXT NOT NULL DEFAULT '',
+                    is_available INTEGER NOT NULL DEFAULT 1,
                     is_favorite INTEGER NOT NULL DEFAULT 0,
                     default_site_id TEXT REFERENCES sites(id) ON DELETE SET NULL,
                     last_seen_at TEXT,
@@ -215,6 +219,18 @@ class LocalDatabase:
             self._ensure_column(conn, "app_versions", "download_url TEXT NOT NULL DEFAULT ''")
             self._ensure_column(conn, "app_versions", "sha256_checksum TEXT NOT NULL DEFAULT ''")
             self._ensure_column(conn, "app_versions", "applied_at TEXT NOT NULL DEFAULT ''")
+            self._ensure_column(conn, "chrome_profiles", "nickname TEXT NOT NULL DEFAULT ''")
+            self._ensure_column(conn, "chrome_profiles", "account_hint TEXT NOT NULL DEFAULT ''")
+            self._ensure_column(conn, "chrome_profiles", "avatar_name TEXT NOT NULL DEFAULT ''")
+            self._ensure_column(conn, "chrome_profiles", "custom_icon TEXT NOT NULL DEFAULT ''")
+            self._ensure_column(conn, "chrome_profiles", "custom_image_path TEXT NOT NULL DEFAULT ''")
+            self._ensure_column(conn, "chrome_profiles", "card_color TEXT NOT NULL DEFAULT ''")
+            self._ensure_column(conn, "chrome_profiles", "is_available INTEGER NOT NULL DEFAULT 1")
+            self._ensure_column(conn, "chrome_profiles", "is_favorite INTEGER NOT NULL DEFAULT 0")
+            self._ensure_column(conn, "chrome_profiles", "default_site_id TEXT")
+            self._ensure_column(conn, "chrome_profiles", "last_seen_at TEXT")
+            self._ensure_column(conn, "chrome_profiles", "created_at TEXT NOT NULL DEFAULT ''")
+            self._ensure_column(conn, "chrome_profiles", "updated_at TEXT NOT NULL DEFAULT ''")
             now = utc_now()
             conn.execute(
                 "INSERT OR IGNORE INTO app_versions(version, schema_version, release_notes, download_url, sha256_checksum, applied_at) VALUES (?, ?, ?, '', '', ?)",
@@ -269,8 +285,9 @@ class LocalDatabase:
         if col_name not in existing:
             conn.execute(f"ALTER TABLE {table_name} ADD COLUMN {column_def}")
 
-    def upsert_profile_metadata(self, directory, display_name, account_hint="", avatar_name=""):
+    def upsert_profile_metadata(self, directory, display_name, account_hint="", avatar_name="", is_available=True):
         now = utc_now()
+        avail = 1 if is_available else 0
         inserted_payload = None
         with self.connect() as conn:
             row = conn.execute(
@@ -281,10 +298,10 @@ class LocalDatabase:
                 conn.execute(
                     """
                     UPDATE chrome_profiles
-                    SET display_name = ?, account_hint = ?, avatar_name = ?, last_seen_at = ?, updated_at = ?
+                    SET display_name = ?, account_hint = ?, avatar_name = ?, is_available = ?, last_seen_at = ?, updated_at = ?
                     WHERE id = ?
                     """,
-                    (display_name, account_hint, avatar_name, now, now, row["id"]),
+                    (display_name, account_hint, avatar_name, avail, now, now, row["id"]),
                 )
                 return row["id"]
             pid = new_id()
@@ -292,15 +309,29 @@ class LocalDatabase:
                 """
                 INSERT INTO chrome_profiles(
                     id, directory, display_name, nickname, account_hint, avatar_name,
+                    custom_icon, custom_image_path, card_color, is_available,
                     is_favorite, default_site_id, last_seen_at, created_at, updated_at
-                ) VALUES (?, ?, ?, '', ?, ?, 0, NULL, ?, ?, ?)
+                ) VALUES (?, ?, ?, '', ?, ?, '', '', '', ?, 0, NULL, ?, ?, ?)
                 """,
-                (pid, directory, display_name, account_hint, avatar_name, now, now, now),
+                (pid, directory, display_name, account_hint, avatar_name, avail, now, now, now),
             )
             inserted_payload = dict(conn.execute("SELECT * FROM chrome_profiles WHERE id = ?", (pid,)).fetchone())
         if inserted_payload is not None:
             self.enqueue_sync("chrome_profiles", pid, "upsert", inserted_payload)
         return pid
+
+    def mark_missing_profiles_unavailable(self, active_directories):
+        """Marca como indisponiveis perfis ausentes do disco sem apagar apelidos, favoritos ou grupos."""
+        active_set = {str(d).lower() for d in (active_directories or [])}
+        now = utc_now()
+        with self.connect() as conn:
+            rows = conn.execute("SELECT id, directory FROM chrome_profiles WHERE is_available != 0").fetchall()
+            for r in rows:
+                if (r["directory"] or "").lower() not in active_set:
+                    conn.execute(
+                        "UPDATE chrome_profiles SET is_available = 0, updated_at = ? WHERE id = ?",
+                        (now, r["id"]),
+                    )
 
     def get_profile_metadata_map(self):
         with self.connect() as conn:
@@ -348,6 +379,51 @@ class LocalDatabase:
             updated = dict(conn.execute("SELECT * FROM chrome_profiles WHERE id = ?", (pid,)).fetchone())
         self.enqueue_sync("chrome_profiles", updated["id"], "upsert", updated)
         return updated
+
+    def set_profile_customization(
+        self,
+        directory,
+        nickname=None,
+        custom_icon=None,
+        custom_image_path=None,
+        card_color=None,
+        display_name=None,
+    ):
+        now = utc_now()
+        pid = self._ensure_profile_id(directory, display_name)
+        updates = ["updated_at = ?"]
+        params = [now]
+        if nickname is not None:
+            updates.append("nickname = ?")
+            params.append((nickname or "").strip())
+        if custom_icon is not None:
+            updates.append("custom_icon = ?")
+            params.append((custom_icon or "").strip())
+        if custom_image_path is not None:
+            updates.append("custom_image_path = ?")
+            params.append((custom_image_path or "").strip())
+        if card_color is not None:
+            updates.append("card_color = ?")
+            params.append((card_color or "").strip())
+        params.append(pid)
+        with self.connect() as conn:
+            conn.execute(
+                f"UPDATE chrome_profiles SET {', '.join(updates)} WHERE id = ?",
+                params,
+            )
+            updated = dict(conn.execute("SELECT * FROM chrome_profiles WHERE id = ?", (pid,)).fetchone())
+        self.enqueue_sync("chrome_profiles", updated["id"], "upsert", updated)
+        return updated
+
+    def reset_profile_customization(self, directory, display_name=None):
+        return self.set_profile_customization(
+            directory,
+            nickname="",
+            custom_icon="",
+            custom_image_path="",
+            card_color="",
+            display_name=display_name,
+        )
 
     def record_operation(
         self,

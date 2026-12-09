@@ -170,6 +170,192 @@ def get_last_operation(db=None):
     return val if isinstance(val, dict) else None
 
 
+# --- Configuracao persistente de Abertura em Massa ("ABRIR TODOS OS PERFIS") ---
+
+BULK_MODE_GLOBAL = "global"
+BULK_MODE_CUSTOM = "custom"
+
+
+def default_bulk_launch_config():
+    return {
+        "selected_profiles": [],
+        "mode": BULK_MODE_GLOBAL,
+        "global_site_ids": [],
+        "per_profile_site_ids": {},
+        "concurrency_preset": "3",
+        "max_parallel": 3,
+        "delay_ms": 600,
+    }
+
+
+def sanitize_bulk_launch_config(raw):
+    cfg = default_bulk_launch_config()
+    if not isinstance(raw, dict):
+        return cfg
+    if isinstance(raw.get("selected_profiles"), list):
+        seen = set()
+        selected = []
+        for item in raw["selected_profiles"]:
+            d = str(item or "").strip()
+            if d and d.lower() not in seen:
+                seen.add(d.lower())
+                selected.append(d)
+        cfg["selected_profiles"] = selected
+    mode = str(raw.get("mode") or BULK_MODE_GLOBAL).strip().lower()
+    cfg["mode"] = BULK_MODE_CUSTOM if mode == BULK_MODE_CUSTOM else BULK_MODE_GLOBAL
+
+    if isinstance(raw.get("global_site_ids"), list):
+        cfg["global_site_ids"] = [str(s) for s in raw["global_site_ids"] if s]
+
+    per_prof = {}
+    if isinstance(raw.get("per_profile_site_ids"), dict):
+        for k, v in raw["per_profile_site_ids"].items():
+            if k and isinstance(v, list):
+                per_prof[str(k)] = [str(s) for s in v if s]
+    cfg["per_profile_site_ids"] = per_prof
+
+    preset = str(raw.get("concurrency_preset") or "3")
+    cfg["concurrency_preset"] = preset if preset in ("1", "2", "3", "custom") else "3"
+    try:
+        mp = int(raw.get("max_parallel") or 3)
+    except (TypeError, ValueError):
+        mp = 3
+    cfg["max_parallel"] = max(1, min(20, mp))
+    try:
+        delay = int(raw.get("delay_ms") if raw.get("delay_ms") is not None else 600)
+    except (TypeError, ValueError):
+        delay = 600
+    cfg["delay_ms"] = max(0, min(15000, delay))
+    return cfg
+
+
+def load_bulk_launch_config(db=None):
+    database = db or get_db()
+    raw = database.get_preference("bulk_launch_config", None)
+    return sanitize_bulk_launch_config(raw)
+
+
+def save_bulk_launch_config(config_data, db=None):
+    database = db or get_db()
+    clean = sanitize_bulk_launch_config(config_data)
+    database.set_preference("bulk_launch_config", clean)
+    return clean
+
+
+def set_profile_custom_sites(directory, site_ids, db=None):
+    database = db or get_db()
+    cfg = load_bulk_launch_config(db=database)
+    per_prof = dict(cfg.get("per_profile_site_ids") or {})
+    per_prof[str(directory)] = [str(s) for s in (site_ids or []) if s]
+    cfg["per_profile_site_ids"] = per_prof
+    return save_bulk_launch_config(cfg, db=database)
+
+
+def assign_sites_to_profiles(directories, site_ids, mode=None, db=None):
+    """Associa uma lista ordenada de sites aos perfis selecionados (no modo global ou personalizado)."""
+    database = db or get_db()
+    cfg = load_bulk_launch_config(db=database)
+    clean_ids = [str(s) for s in (site_ids or []) if s]
+    target_mode = (mode or cfg.get("mode") or BULK_MODE_GLOBAL).lower()
+    if target_mode == BULK_MODE_GLOBAL:
+        cfg["global_site_ids"] = clean_ids
+    else:
+        per_prof = dict(cfg.get("per_profile_site_ids") or {})
+        for d in (directories or []):
+            if d:
+                per_prof[str(d)] = list(clean_ids)
+        cfg["per_profile_site_ids"] = per_prof
+    cfg["mode"] = BULK_MODE_CUSTOM if target_mode == BULK_MODE_CUSTOM else BULK_MODE_GLOBAL
+    return save_bulk_launch_config(cfg, db=database)
+
+
+def calculate_bulk_launch_plan(
+    selected_profiles,
+    mode=BULK_MODE_GLOBAL,
+    global_site_ids=None,
+    per_profile_site_ids=None,
+    db=None,
+):
+    """Calcula plano real de abertura multi-abas (N perfis x M abas globais ou personalizadas)."""
+    from .sites import load_sites
+
+    database = db or get_db()
+    sites = load_sites(db=database, custom_order=True)
+    by_id = {s["id"]: s for s in sites}
+
+    profiles = []
+    seen_p = set()
+    for d in (selected_profiles or []):
+        clean = str(d or "").strip()
+        if clean and clean.lower() not in seen_p:
+            seen_p.add(clean.lower())
+            profiles.append(clean)
+
+    def _resolve_ordered(ids):
+        resolved = []
+        seen_urls = set()
+        for sid in (ids or []):
+            site = by_id.get(sid)
+            if site and site["url"] not in seen_urls:
+                seen_urls.add(site["url"])
+                resolved.append(site)
+        return resolved
+
+    target_mode = BULK_MODE_CUSTOM if str(mode).lower() == BULK_MODE_CUSTOM else BULK_MODE_GLOBAL
+    global_resolved = _resolve_ordered(global_site_ids or [])
+
+    per_profile_map = per_profile_site_ids if isinstance(per_profile_site_ids, dict) else {}
+    per_profile_lower = {str(k).lower(): v for k, v in per_profile_map.items()}
+
+    per_profile_urls = {}
+    per_profile_sites = {}
+    missing_profiles = []
+    counts_per_profile = []
+
+    for directory in profiles:
+        if target_mode == BULK_MODE_CUSTOM:
+            raw_ids = per_profile_map.get(directory)
+            if raw_ids is None:
+                raw_ids = per_profile_lower.get(directory.lower(), [])
+            resolved = _resolve_ordered(raw_ids)
+        else:
+            resolved = list(global_resolved)
+        per_profile_sites[directory] = resolved
+        per_profile_urls[directory] = [s["url"] for s in resolved]
+        counts_per_profile.append(len(resolved))
+        if not resolved:
+            missing_profiles.append(directory)
+
+    total_tabs = sum(counts_per_profile)
+    if target_mode == BULK_MODE_GLOBAL:
+        sites_per_profile = len(global_resolved)
+        sites_per_profile_label = str(sites_per_profile)
+    else:
+        if not counts_per_profile:
+            sites_per_profile = len(global_resolved)
+            sites_per_profile_label = str(sites_per_profile)
+        elif min(counts_per_profile) == max(counts_per_profile):
+            sites_per_profile = counts_per_profile[0]
+            sites_per_profile_label = str(sites_per_profile)
+        else:
+            sites_per_profile = round(total_tabs / max(1, len(counts_per_profile)), 1)
+            sites_per_profile_label = f"{min(counts_per_profile)}-{max(counts_per_profile)}"
+
+    return {
+        "mode": target_mode,
+        "selected_profiles": profiles,
+        "selected_profiles_count": len(profiles),
+        "global_sites": global_resolved,
+        "global_urls": [s["url"] for s in global_resolved],
+        "sites_per_profile": sites_per_profile,
+        "sites_per_profile_label": sites_per_profile_label,
+        "total_tabs_planned": total_tabs,
+        "per_profile_urls": per_profile_urls,
+        "per_profile_sites": per_profile_sites,
+        "missing_profiles": missing_profiles,
+    }
+
+
 # --- Agendamentos (independentes da UI via Windows Task Scheduler schtasks) ---
 
 def _task_command_for_routine(routine_id):
@@ -179,23 +365,39 @@ def _task_command_for_routine(routine_id):
     return f'"{sys.executable}" "{main_py}" --run-routine {routine_id}'
 
 
-def _register_windows_task(task_name, schedule_type, run_time, days_of_week, routine_id):
-    if os.name != "nt":
-        return False, "Agendamento salvo no banco local (Task Scheduler ativo apenas no Windows)."
+def _autostart_command():
+    if getattr(sys, "frozen", False):
+        return f'"{sys.executable}"'
+    main_py = os.path.join(project_root(), "main.py")
+    return f'"{sys.executable}" "{main_py}"'
 
+
+def build_schtasks_command(task_name, schedule_type, run_time, days_of_week, routine_id):
+    """Monta exatamente os argumentos do schtasks.exe para agendamentos reais no Windows."""
     cmd_str = _task_command_for_routine(routine_id)
     base = ["schtasks", "/Create", "/F", "/TN", task_name, "/TR", cmd_str]
     if schedule_type == "startup":
         base.extend(["/SC", "ONLOGON"])
     elif schedule_type == "weekly":
-        days = ",".join(DAY_MAP[d.strip().lower()] for d in days_of_week.split(",") if d.strip().lower() in DAY_MAP)
+        days = ",".join(
+            DAY_MAP[d.strip().lower()]
+            for d in (days_of_week or "").split(",")
+            if d.strip().lower() in DAY_MAP
+        )
         base.extend(["/SC", "WEEKLY", "/D", days or "MON", "/ST", run_time])
     elif schedule_type == "once":
         today = datetime.now().strftime("%d/%m/%Y")
         base.extend(["/SC", "ONCE", "/ST", run_time, "/SD", today])
     else:
         base.extend(["/SC", "DAILY", "/ST", run_time])
+    return base
 
+
+def _register_windows_task(task_name, schedule_type, run_time, days_of_week, routine_id):
+    if os.name != "nt":
+        return False, "Agendamento salvo no banco local (Task Scheduler ativo apenas no Windows)."
+
+    base = build_schtasks_command(task_name, schedule_type, run_time, days_of_week, routine_id)
     try:
         res = subprocess.run(base, capture_output=True, text=True, check=False)
         if res.returncode == 0:
@@ -212,6 +414,60 @@ def _delete_windows_task(task_name):
         subprocess.run(["schtasks", "/Delete", "/F", "/TN", task_name], capture_output=True, check=False)
     except OSError:
         pass
+
+
+def query_windows_task(task_name):
+    """Consulta o status real de uma tarefa no Windows Task Scheduler."""
+    if os.name != "nt" or not task_name:
+        return {"exists": False, "supported": False, "message": "schtasks disponivel apenas no Windows."}
+    try:
+        res = subprocess.run(
+            ["schtasks", "/Query", "/TN", task_name, "/FO", "LIST"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return {
+            "exists": res.returncode == 0,
+            "supported": True,
+            "message": (res.stdout or res.stderr or "").strip(),
+        }
+    except OSError as exc:
+        return {"exists": False, "supported": True, "message": str(exc)}
+
+
+def configure_windows_autostart(enabled=True):
+    """Ativa ou remove a inicializacao automatica do programa no logon do Windows."""
+    task_name = "ChromeProfileManager_AutoStart"
+    if os.name != "nt":
+        return {
+            "ok": True,
+            "windows": False,
+            "message": "Preferencia salva (registro de inicializacao automatica ativo no Windows 11).",
+        }
+    if enabled:
+        cmd = [
+            "schtasks",
+            "/Create",
+            "/F",
+            "/TN",
+            task_name,
+            "/SC",
+            "ONLOGON",
+            "/TR",
+            _autostart_command(),
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        ok = res.returncode == 0
+        return {
+            "ok": ok,
+            "windows": True,
+            "message": "Inicio automatico com o Windows ativado."
+            if ok
+            else (res.stderr or res.stdout or "Falha ao configurar inicio automatico.").strip(),
+        }
+    _delete_windows_task(task_name)
+    return {"ok": True, "windows": True, "message": "Inicio automatico com o Windows desativado."}
 
 
 def list_schedules(db=None):
